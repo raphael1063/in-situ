@@ -1,0 +1,210 @@
+package com.lrlr.digphotocheck.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.ondevice.DownloadStatus
+import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
+import com.google.firebase.ai.ondevice.OnDeviceModelStatus
+import com.google.firebase.ai.type.PublicPreviewAPI
+import com.lrlr.digphotocheck.Ai
+import com.lrlr.digphotocheck.check.Hybrid
+import com.lrlr.digphotocheck.data.SiteGuide
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+const val CLOUD_EXPLAIN = "If the phone can't check a photo itself (for example Gemini Nano declines it or stays busy), " +
+    "the photo would be sent to Google's cloud model (${Ai.CLOUD_MODEL}) for the same checks. " +
+    "If you choose \"Phone only\", those photos are only saved and marked for manual review. Nothing is uploaded."
+
+@Composable
+fun GuideScreen(
+    guide: SiteGuide,
+    cloudAllowed: Boolean,
+    onCloud: (Boolean) -> Unit,
+    onUseGenerated: (typeId: String, text: String, sentence: String) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Site guide", style = MaterialTheme.typography.headlineSmall)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(guide.site, style = MaterialTheme.typography.titleMedium)
+                Text(guide.source, style = MaterialTheme.typography.bodySmall)
+                Text("Stored on this phone · ${guide.types.size} record types · works offline", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                guide.types.forEach { t ->
+                    var open by remember { mutableStateOf(false) }
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }
+                        .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.padding(vertical = 6.dp)) {
+                        Text((if (open) "▾ " else "▸ ") + t.label, style = MaterialTheme.typography.titleSmall)
+                        if (open) Text(t.context, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                TextButton(onReset) { Text("Reset to bundled sample guide") }
+            }
+        }
+
+        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Allow cloud checks for this site", style = MaterialTheme.typography.titleSmall)
+                    Text(CLOUD_EXPLAIN, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(cloudAllowed, onCloud, Modifier.padding(start = 12.dp))
+            }
+        }
+        DeviceCard()
+        GenerateCard(guide, onUseGenerated)
+    }
+}
+
+@OptIn(PublicPreviewAPI::class)
+@Composable
+private fun DeviceCard() {
+    var status by remember { mutableStateOf("checking…") }
+    var model by remember { mutableStateOf("") }
+    var download by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        status = runCatching { name(FirebaseAIOnDevice.checkStatus()) }.getOrElse { "error: ${it.message}" }
+        model = runCatching { Ai.model(InferenceMode.ONLY_ON_DEVICE).onDeviceExtension?.getModelName() ?: "" }.getOrElse { "" }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("On-device model", style = MaterialTheme.typography.titleSmall)
+            Text("Gemini Nano: $status" + if (model.isNotEmpty()) " ($model)" else "", style = MaterialTheme.typography.bodySmall)
+            Text("Cloud model (only with consent): ${Ai.CLOUD_MODEL}", style = MaterialTheme.typography.bodySmall)
+            if (status == "DOWNLOADABLE") OutlinedButton({
+                scope.launch {
+                    FirebaseAIOnDevice.download().collect { ds ->
+                        download = when (ds) {
+                            is DownloadStatus.DownloadStarted -> "started"
+                            is DownloadStatus.DownloadInProgress -> "${ds.totalBytesDownloaded / 1_000_000} MB"
+                            is DownloadStatus.DownloadFailed -> "failed"
+                            else -> "done"
+                        }
+                    }
+                    status = name(FirebaseAIOnDevice.checkStatus())
+                }
+            }) { Text("Download on-device model") }
+            if (download.isNotEmpty()) Text("Download: $download", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun name(s: OnDeviceModelStatus) = when (s) {
+    OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"; OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+    OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"; OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"; else -> s.toString()
+}
+
+/** Prompt for writing one type's appearance text from the site's reference photos (D2 method, done by Gemini). */
+private fun guidePrompt(label: String, sentence: String) =
+    "These are reference photos of $label finds from one archaeological excavation site. The recorder describes them as: \"$sentence\"\n" +
+        "Write 5 to 7 plain sentences describing what these finds look like in photos at this site: shape, colour, surface, " +
+        "how they lie or are shown, what they can be confused with and how to tell them apart, and what scales are used. " +
+        "Describe only what you can see in these photos. Write plain prose only."
+
+/**
+ * Stub: cloud guide generation for one record type. Sends the selected reference photos + the user's sentence to
+ * the cloud model, only after an explicit confirmation. The answer is shown for review before it replaces the guide text.
+ */
+@Composable
+private fun GenerateCard(guide: SiteGuide, onUse: (String, String, String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var typeId by remember { mutableStateOf(guide.types.first().id) }
+    var sentence by remember(typeId) { mutableStateOf(guide.type(typeId).userSentence) }
+    var uris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var confirm by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris = it }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Make a guide from reference photos (cloud, before going to the field)", style = MaterialTheme.typography.titleSmall)
+            Text("Pick 2–6 reference photos of one record type. They are sent to Google's cloud model only after you confirm. Preview feature.",
+                style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                guide.types.take(5).forEach { t -> FilterChip(typeId == t.id, { typeId = t.id; result = null }, { Text(t.label.substringBefore(" ")) }) }
+            }
+            OutlinedTextField(sentence, { sentence = it }, Modifier.fillMaxWidth(), label = { Text("Your sentence about these finds") }, minLines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton({ pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Pick photos") }
+                Text("${uris.size} selected", style = MaterialTheme.typography.bodySmall)
+            }
+            Button({ confirm = true }, enabled = uris.isNotEmpty() && !running) { Text("Generate with cloud…") }
+            if (running) CircularProgressIndicator()
+            result?.let {
+                Text("Draft for ${guide.type(typeId).label}:", style = MaterialTheme.typography.labelLarge)
+                Text(it, style = MaterialTheme.typography.bodySmall)
+                if (!it.startsWith("Could not generate")) Button({ onUse(typeId, it, sentence); result = null }) { Text("Use for this type") }
+            }
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Send ${uris.size} reference photos to the cloud?") },
+        text = { Text("The selected photos and your sentence will be sent to Google's cloud model (${Ai.CLOUD_MODEL}) to write a guide for ${guide.type(typeId).label}. Field photos are not sent.") },
+        confirmButton = {
+            TextButton({
+                confirm = false; running = true
+                scope.launch {
+                    result = runCatching {
+                        val bmps = withContext(Dispatchers.IO) { uris.mapNotNull { loadScaled(ctx, it) } }
+                        Hybrid.cloudOnly(bmps, guidePrompt(guide.type(typeId).label, sentence)).trim()
+                    }.getOrElse { "Could not generate: ${it.message?.take(200)}" }
+                    running = false
+                }
+            }) { Text("Send") }
+        },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+    )
+}
+
+private fun loadScaled(ctx: android.content.Context, uri: Uri): Bitmap? = runCatching {
+    val b = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 4 }) }!!
+    val s = 1024f / maxOf(b.width, b.height)
+    if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true) else b
+}.getOrNull()

@@ -1,0 +1,37 @@
+{
+ "site": "Sample site (D2 test guide)",
+ "source": "Bundled sample: experiment D2 per-type contexts, written from reference photos (cloud stand-in)",
+ "createdAt": "2026-11-18",
+ "types": [
+  {
+   "id": "pottery",
+   "label": "Pottery",
+   "appearance": "The finds at this site are pottery: broken sherds and whole pots, usually photographed on a plain white background.\nSherds are irregular curved fragments with a dark grey to black outer surface and red-orange broken edges or inner face, sometimes with horizontal grooves or lines and a thickened rim.\nWhole pots are round-bodied with a narrow neck and a flat rim, grey-brown and dark, sometimes with soil still stuck to them.\nA single small sherd is often shown from the front, side and back, with a grainy, pitted surface.\nSherds can look like stone or burnt wood, but they have a thin even wall, curved shape and red-orange fired clay at the breaks.\nA black-and-white or checkered scale bar or a centimetre ruler lies beside them.\nSome photos from this site are wide views of the open excavation: holes and pits in grey soil, a long trench with loose rubble stones, spoil heaps, grass, fences or sandbags. Loose building rubble, natural stones and the soil itself are not finds. A find is still a find when it is small, dirty, partly buried or at the edge of the photo.",
+   "userSentence": "These are pottery sherds and pots: pieces of fired clay in red, brown, grey or black, curved, sometimes with rims or decoration. A small centimetre scale bar is usually beside them."
+  },
+  {
+   "id": "lithic",
+   "label": "Lithic (flint / stone tool)",
+   "appearance": "The finds at this site are worked flint and stone tools photographed on a plain white background, often two or three views of the same piece side by side.\nThey are flakes, scrapers and blades: flat pieces with sharp, slightly wavy edges and smooth curved scar facets, some showing rippled lines.\nColours are honey-orange, yellow-brown, caramel or translucent grey-brown, sometimes with a rough chalky white or beige crust patch on one face.\nA rounded scraper can look like a pottery sherd or a coin, but flint is glassy and has sharp flaked edges.\nA black-and-white centimetre scale bar or ruler, sometimes labelled cm, lies along the bottom or side.\nSome photos from this site are wide views of the open excavation: holes and pits in grey soil, a long trench with loose rubble stones, spoil heaps, grass, fences or sandbags. Loose building rubble, natural stones and the soil itself are not finds. A find is still a find when it is small, dirty, partly buried or at the edge of the photo.",
+   "userSentence": "These are flint and stone tools: grey, brown or black flakes, blades and scrapers with sharp edges and rippled break surfaces, often shown from several sides. A small black-and-white centimetre scale sits next to them."
+  },
+  {
+   "id": "metal",
+   "label": "Metal object",
+   "appearance": "The finds at this site are single metal objects photographed close up on a plain white or black background, often shown two to four times side by side from different sides.\nThey include long thin pins or nails with a flattened or knobbed head and a bent or curled shaft, bronze axe heads with a flared blade, and small mushroom- or T-shaped fittings.\nThe surface is rough and crusted with corrosion: orange-brown, dull brown, olive or grey, with patches of pale green.\nBecause of this crust a metal object can look like stone, bone or wood, but these objects are metal.\nA black-and-white striped or ruled scale bar runs along one edge of the photo.\nSome photos from this site are wide views of the open excavation: holes and pits in grey soil, a long trench with loose rubble stones, spoil heaps, grass, fences or sandbags. Loose building rubble, natural stones and the soil itself are not finds. A find is still a find when it is small, dirty, partly buried or at the edge of the photo.",
+   "userSentence": "Our metal finds are small brooches, pins, axe heads and fittings in bronze or iron, usually dull green or rusty brown, photographed on a plain background. A small black-and-white scale bar or ruler is placed next to them."
+  },
+  {
+   "id": "hoard",
+   "label": "Hoard / coins",
+   "appearance": "The finds at this site are hoards: groups of buried bronze objects or coins lying together in a tight clump in brown soil.\nSome hoards are many green-corroded bronze axe heads, each a short tube or wedge shape with a flared blade end, packed together and caked with soil, with bright turquoise-green crust in patches.\nOther hoards are coins: many flat round grey-green discs stacked on edge or overlapping in a block of dark earth, so you often see only their rims as curved lines or thin ovals.\nA hoard is often only partly cleaned, so most of it can still look like soil with green patches and a few edges showing; it is still a hoard.\nAt this site a clump of green-crusted objects in soil is a hoard, not stones; plain brown or white pebbles and chalk lumps have no green crust and no regular edges.\nScales here are white rulers or black-and-white bar scales laid on the soil next to the hoard.\nSome photos from this site are wide views of the open excavation: holes and pits in grey soil, a long trench with loose rubble stones, spoil heaps, grass, fences or sandbags. Loose building rubble, natural stones and the soil itself are not finds. A find is still a find when it is small, dirty, partly buried or at the edge of the photo.",
+   "userSentence": "Our coins are small green-corroded or grey discs, usually in a clump or still inside a broken dark pot, and soil often hides most of them so you may only see edges. We use a red-and-white ranging pole or a black-and-white bar as the scale."
+  },
+  {
+   "id": "burial",
+   "label": "Human burial",
+   "appearance": "The finds at this site are human burials: skeletons lying on their backs, stretched out, inside a long oval or rectangular grave cut.\nBones are cream, pale grey or dark brown; you can see the round skull at one end, ribs and spine in the middle, and the long leg bones running down the grave.\nThe grave fill can be dark against lighter soil, or the skeleton can be pale on pale grey soil and hard to separate from it.\nSmall pots, cups or green metal bits are sometimes placed near the head or legs; the skeleton is still the main find.\nScales are a red-and-white or black-and-white pole or a short striped bar beside the grave, sometimes with a small black board of white writing and a trowel.\nRoots, cracks in dry soil and grey stones are not bones; bones have smooth rounded ends and lie in a body shape.\nSome photos from this site are wide views of the open excavation: holes and pits in grey soil, a long trench with loose rubble stones, spoil heaps, grass, fences or sandbags. Loose building rubble, natural stones and the soil itself are not finds. A find is still a find when it is small, dirty, partly buried or at the edge of the photo.",
+   "userSentence": "These are human skeletons lying in the grave cut, brown or cream bones and skulls, often only partly exposed in the soil. Scales are a red-and-white pole or a small black-and-white bar beside the grave."
+  }
+ ]
+}

@@ -16,8 +16,8 @@ import com.google.firebase.ai.type.content
  */
 @OptIn(PublicPreviewAPI::class)
 object Ai {
-    /** Cloud model used for PREFER_* and ONLY_IN_CLOUD (Gemini Developer API, Spark plan: "billing not required"). */
-    const val CLOUD_MODEL = "gemini-3.8-flash"
+    /** Cloud model for the app-level cloud fallback and guide generation (Gemini Developer API, "billing not required"). gemini-3.8-flash had a 20/day free limit (experiments/firebase-D1). */
+    const val CLOUD_MODEL = "gemini-3.5-flash-lite"
 
     fun option(name: String?): OnDeviceModelOption = when (name?.uppercase()) {
         "PREVIEW" -> OnDeviceModelOption.PREVIEW

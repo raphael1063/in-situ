@@ -1,80 +1,153 @@
 package com.lrlr.digphotocheck
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.google.firebase.ai.InferenceMode
-import com.google.firebase.ai.ondevice.DownloadStatus
-import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
-import com.google.firebase.ai.ondevice.OnDeviceModelStatus
-import com.google.firebase.ai.type.PublicPreviewAPI
-import kotlinx.coroutines.launch
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lrlr.digphotocheck.data.Decision
+import com.lrlr.digphotocheck.ui.CLOUD_EXPLAIN
+import com.lrlr.digphotocheck.ui.CaptureScreen
+import com.lrlr.digphotocheck.ui.CenteredBox
+import com.lrlr.digphotocheck.ui.GuideScreen
+import com.lrlr.digphotocheck.ui.ResultScreen
+import com.lrlr.digphotocheck.ui.SessionScreen
 
-/** Day-1 shell: shows on-device model readiness. The capture/check flow comes next. */
+/** Field capture flow: Capture (camera + live hints) → Result (checks on the saved photo) · Today (session list) · Guide & settings. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { StatusScreen() } } }
+        val app = application as DigApp
+        setContent { AppTheme { App(app) } }
     }
 }
 
-@OptIn(PublicPreviewAPI::class)
 @Composable
-private fun StatusScreen() {
-    var status by remember { mutableStateOf("checking…") }
-    var modelName by remember { mutableStateOf("") }
-    var download by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
-        status = runCatching { statusName(FirebaseAIOnDevice.checkStatus()) }.getOrElse { "error: ${it.message}" }
-        modelName = runCatching { Ai.model(InferenceMode.ONLY_ON_DEVICE).onDeviceExtension?.getModelName() ?: "" }
-            .getOrElse { "error: ${it.message}" }
+private fun AppTheme(content: @Composable () -> Unit) {
+    val dark = isSystemInDarkTheme()
+    val ctx = LocalContext.current
+    val scheme = when {
+        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
     }
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Dig Photo Check", style = MaterialTheme.typography.headlineMedium)
-        Text("On-device model: $status")
-        if (modelName.isNotEmpty()) Text("Model: $modelName")
-        Text("Cloud model: ${Ai.CLOUD_MODEL}")
-        if (status == "DOWNLOADABLE") {
-            Button(onClick = {
-                scope.launch {
-                    FirebaseAIOnDevice.download().collect { ds ->
-                        download = when (ds) {
-                            is DownloadStatus.DownloadStarted -> "started (${ds.bytesToDownload} bytes)"
-                            is DownloadStatus.DownloadInProgress -> "${ds.totalBytesDownloaded} bytes"
-                            is DownloadStatus.DownloadFailed -> "failed: $ds"
-                            else -> "done"
-                        }
-                    }
-                    status = statusName(FirebaseAIOnDevice.checkStatus())
-                }
-            }) { Text("Download on-device model") }
-        }
-        if (download.isNotEmpty()) Text("Download: $download")
-    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }
 
-private fun statusName(s: OnDeviceModelStatus) = when (s) {
-    OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"
-    OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-    OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"
-    OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"
-    else -> s.toString()
+private enum class Tab(val label: String) { CAPTURE("Capture"), TODAY("Today"), GUIDE("Guide & settings") }
+
+@Composable
+private fun App(app: DigApp) {
+    val ctx = LocalContext.current
+    val guide by app.guides.guide.collectAsStateWithLifecycle()
+    val records by app.photos.records.collectAsStateWithLifecycle()
+    val consentVersion by app.consent.version.collectAsStateWithLifecycle()
+    val cloud = remember(guide.site, consentVersion) { app.consent.cloudAllowed(guide.site) }
+    var tab by rememberSaveable { mutableStateOf(Tab.CAPTURE) }
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var typeId by rememberSaveable { mutableStateOf(guide.types.first().id) }
+    var camGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    val askCam = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camGranted = it }
+
+    // Before the session starts: ask once per site whether photos may go to the cloud.
+    if (cloud == null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Allow cloud checks for this site?") },
+            text = { Text("Site: ${guide.site}\n\n$CLOUD_EXPLAIN\n\nYou can change this later in Guide & settings.") },
+            confirmButton = { Button({ app.consent.set(guide.site, true) }) { Text("Allow cloud") } },
+            dismissButton = { TextButton({ app.consent.set(guide.site, false) }) { Text("Phone only") } },
+        )
+    }
+
+    val open = openId?.let { id -> records.firstOrNull { it.id == id } }
+    if (open != null) {
+        BackHandler { openId = null }
+        Scaffold { pad ->
+            Box(Modifier.padding(pad)) {
+                ResultScreen(open, app.photos.file(open), guide.type(open.type).label,
+                    onRetake = { app.photos.decide(open.id, Decision.RETAKE); openId = null; tab = Tab.CAPTURE },
+                    onKeep = { app.photos.decide(open.id, Decision.KEPT); openId = null },
+                    onRecheck = { app.photos.recheck(open.id) })
+            }
+        }
+        return
+    }
+    if (openId != null) { CenteredBox { CircularProgressIndicator() }; return } // record is being added
+
+    val today = app.photos.today(records)
+    Scaffold(bottomBar = {
+        NavigationBar {
+            Tab.entries.forEach { t ->
+                NavigationBarItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) }, icon = {
+                    Icon(when (t) { Tab.CAPTURE -> Icons.Filled.Star; Tab.TODAY -> Icons.AutoMirrored.Filled.List; Tab.GUIDE -> Icons.Filled.Settings }, null)
+                })
+            }
+        }
+    }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when (tab) {
+                Tab.CAPTURE -> if (!camGranted) CenteredBox {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Info, null)
+                        Text("Camera access is needed to take record photos. Photos stay on this phone.")
+                        Button({ askCam.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
+                    }
+                } else CaptureScreen(
+                    guide = guide, cloudAllowed = cloud == true, typeId = typeId, onType = { typeId = it },
+                    last = today.firstOrNull(), lastFile = today.firstOrNull()?.let { app.photos.file(it) },
+                    newFile = { app.photos.newPhotoFile() },
+                    onSaved = { f -> openId = app.photos.onSaved(f, typeId, guide.site, cloud == true) },
+                    onOpen = { openId = it.id },
+                    onCloudChip = { tab = Tab.GUIDE },
+                )
+                Tab.TODAY -> SessionScreen(today, { app.photos.file(it) }, { guide.type(it).label }, { openId = it.id })
+                Tab.GUIDE -> GuideScreen(guide, cloud == true, { app.consent.set(guide.site, it) },
+                    onUseGenerated = { id, text, s -> app.guides.updateType(id, text, s, "Edited: cloud-generated text for one type (${Ai.CLOUD_MODEL})") },
+                    onReset = { app.guides.resetToSample() })
+            }
+        }
+    }
 }
