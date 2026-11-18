@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.content
 import com.lrlr.digphotocheck.Ai
@@ -13,14 +14,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * On-device first, cloud only with the site's consent.
+ * On-device first; the site's cloud consent picks the Firebase AI Logic inference mode.
  *
- * All checks use InferenceMode.ONLY_ON_DEVICE (not PREFER_ON_DEVICE, which would send every on-device failure to the
- * cloud on its own). The app decides:
- *  - BUSY (ML Kit GenAiException code 9) or quota (27): wait and retry on device, up to [BUSY_RETRIES] times.
- *  - Refusal (code 4), repeated BUSY, model unavailable or any other on-device error: cloud (ONLY_IN_CLOUD,
- *    [Ai.CLOUD_MODEL]) if the site allows it; otherwise no cloud call, the result is "not checked on device".
- * One on-device call at a time (Nano runs one photo at a time anyway).
+ *  - Consent ON  → InferenceMode.PREFER_ON_DEVICE. Gemini Nano answers when it can; when it can't (declines the
+ *    photo, is busy, or isn't on this phone) the Firebase SDK itself sends the same request to [Ai.CLOUD_MODEL].
+ *    The response's inferenceSource tells us which side answered. Cloud overload/timeout is retried once.
+ *  - Consent OFF → InferenceMode.ONLY_ON_DEVICE. BUSY (ML Kit GenAiException code 9) or quota (27) is retried on
+ *    device up to [BUSY_RETRIES] times; anything else means "not checked on device" and nothing leaves the phone.
+ * One call at a time (Nano runs one photo at a time anyway).
  */
 @OptIn(PublicPreviewAPI::class)
 object Hybrid {
@@ -41,60 +42,66 @@ object Hybrid {
 
     private fun model(mode: InferenceMode, system: String, maxTokens: Int) = synchronized(models) {
         models.getOrPut(Triple(mode, system, maxTokens)) {
-            // Cloud calls get a 45 s request timeout (SDK default 180 s): one hung request blocked the photo queue for 3 min.
-            Ai.model(mode, system = system, maxOutputTokens = maxTokens, timeoutMs = if (mode == InferenceMode.ONLY_IN_CLOUD) CLOUD_TIMEOUT_MS else null)
+            // Any mode that can reach the cloud gets a 45 s request timeout (SDK default 180 s): one hung cloud
+            // request blocked the photo queue for 3 min.
+            Ai.model(mode, system = system, maxOutputTokens = maxTokens,
+                timeoutMs = if (mode == InferenceMode.ONLY_ON_DEVICE) null else CLOUD_TIMEOUT_MS)
         }
     }
 
     suspend fun ask(image: Bitmap, prompt: String, system: String, maxTokens: Int, cloudAllowed: Boolean): Outcome = lock.withLock {
-        val t0 = SystemClock.elapsedRealtime()
         val c = content { image(image); text(prompt) }
+        if (cloudAllowed) preferOnDevice(c, system, maxTokens) else onlyOnDevice(c, system, maxTokens)
+    }
+
+    private fun isCloud(source: Any?) = source.toString().contains("CLOUD", true)
+
+    /** Consent ON: the SDK's own hybrid routing (Nano first, cloud when Nano can't answer). */
+    private suspend fun preferOnDevice(c: Content, system: String, maxTokens: Int): Outcome {
+        val t0 = SystemClock.elapsedRealtime()
+        repeat(2) { attempt ->
+            try {
+                val r = model(InferenceMode.PREFER_ON_DEVICE, system, maxTokens).generateContent(c)
+                val ms = SystemClock.elapsedRealtime() - t0
+                Log.i(TAG, "prefer-on-device answer inferenceSource=${r.inferenceSource} $ms ms")
+                return Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), ms,
+                    if (isCloud(r.inferenceSource)) "Nano couldn't answer → cloud" else "")
+            } catch (t: Throwable) {
+                Log.w(TAG, "prefer-on-device failed: code=${genAiCode(t)} ${t.javaClass.simpleName}: ${t.message?.take(200)}")
+                val msg = t.message.orEmpty()
+                val overloaded = msg.contains("503") || msg.contains("high demand", true) || msg.contains("overloaded", true) ||
+                    t.javaClass.simpleName == "RequestTimeoutException"
+                if (attempt == 0 && overloaded) delay(5_000)
+                else return Outcome.NotChecked("Phone and cloud couldn't check it (${t.javaClass.simpleName})", SystemClock.elapsedRealtime() - t0)
+            }
+        }
+        return Outcome.NotChecked("Cloud busy", SystemClock.elapsedRealtime() - t0)
+    }
+
+    /** Consent OFF: Nano only; nothing is sent. */
+    private suspend fun onlyOnDevice(c: Content, system: String, maxTokens: Int): Outcome {
+        val t0 = SystemClock.elapsedRealtime()
         var busy = 0
-        var reason: String
         while (true) {
             try {
                 val r = model(InferenceMode.ONLY_ON_DEVICE, system, maxTokens).generateContent(c)
                 Log.i(TAG, "on-device answer inferenceSource=${r.inferenceSource} ${SystemClock.elapsedRealtime() - t0} ms")
-                return@withLock Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), SystemClock.elapsedRealtime() - t0,
+                return Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), SystemClock.elapsedRealtime() - t0,
                     if (busy > 0) "on device after $busy busy retries" else "")
             } catch (t: Throwable) {
                 val code = genAiCode(t)
                 Log.w(TAG, "on-device failed code=$code ${t.javaClass.simpleName}: ${t.message?.take(160)}")
                 if ((code == 9 || code == 27) && busy < BUSY_RETRIES) { delay(BUSY_WAIT_MS[busy]); busy++; continue }
-                reason = when (code) {
+                val reason = when (code) {
                     4 -> "Nano declined this photo"
                     9, 27 -> "Nano stayed busy"
                     null -> "On-device model not available (${t.javaClass.simpleName})"
                     else -> "On-device error $code"
                 }
-                break
+                Log.i(TAG, "no cloud call (site consent off): $reason")
+                return Outcome.NotChecked(reason, SystemClock.elapsedRealtime() - t0)
             }
         }
-        if (!cloudAllowed) {
-            Log.i(TAG, "no cloud call (site consent off): $reason")
-            return@withLock Outcome.NotChecked(reason, SystemClock.elapsedRealtime() - t0)
-        }
-        cloud(c, system, maxTokens, t0, reason)
-    }
-
-    private suspend fun cloud(c: com.google.firebase.ai.type.Content, system: String, maxTokens: Int, t0: Long, why: String): Outcome {
-        repeat(2) { attempt ->
-            Log.i(TAG, "cloud call ${Ai.CLOUD_MODEL} attempt ${attempt + 1} ($why)")
-            try {
-                val r = model(InferenceMode.ONLY_IN_CLOUD, system, maxTokens).generateContent(c)
-                Log.i(TAG, "cloud answer inferenceSource=${r.inferenceSource} ${SystemClock.elapsedRealtime() - t0} ms")
-                return Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), SystemClock.elapsedRealtime() - t0, "$why → cloud")
-            } catch (t: Throwable) {
-                Log.w(TAG, "cloud failed: ${t.javaClass.simpleName}: ${t.message?.take(200)}")
-                val msg = t.message.orEmpty()
-                val overloaded = msg.contains("503") || msg.contains("high demand", true) || msg.contains("overloaded", true) ||
-                    t.javaClass.simpleName == "RequestTimeoutException" // retried once
-
-                if (attempt == 0 && overloaded) delay(5_000)
-                else return Outcome.NotChecked("$why; cloud failed (${t.javaClass.simpleName})", SystemClock.elapsedRealtime() - t0)
-            }
-        }
-        return Outcome.NotChecked("$why; cloud busy", SystemClock.elapsedRealtime() - t0)
     }
 
     /** ML Kit GenAiException.errorCode from the cause chain (reflection: ML Kit is not a direct dependency). */
