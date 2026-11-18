@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>In Situ Desk</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><strong>In Situ</strong> <span>Desk · Field Photo Check</span></div>
+    <nav>
+      <button class="tab active" data-tab="prepare">1 · Prepare site guide</button>
+      <button class="tab" data-tab="review">2 · Review field photos</button>
+    </nav>
+    <div id="chrome-status" class="pill" title="Chrome's built-in Gemini Nano">Chrome model: checking…</div>
+  </header>
+
+  <main>
+    <!-- Before fieldwork: the cloud writes the site guide from reference photos; the phone takes it offline. -->
+    <section id="prepare" class="panel active">
+      <div class="intro">
+        <h1>Prepare the site guide</h1>
+        <p>Before going to the field, add a few reference photos for each find type at this site. The cloud model
+          (<span class="cloud-model"></span>) writes how these finds look here. You approve the text, then load
+          <code>guide.json</code> on the phone (Guide &amp; settings → Import guide). In the field, Gemini Nano on the phone
+          uses it offline for every photo.</p>
+      </div>
+      <div class="row">
+        <label class="grow">Site name <input id="site" /></label>
+        <button id="load-guide" class="ghost">Open guide.json…</button>
+        <button id="download-guide" class="primary">Download guide.json for the phone</button>
+        <input type="file" id="guide-file" accept="application/json,.json" hidden />
+      </div>
+      <div id="types" class="types"></div>
+    </section>
+
+    <!-- After fieldwork: open the phone's export and work through what needs a look. -->
+    <section id="review" class="panel">
+      <div class="intro">
+        <h1>Review field photos</h1>
+        <p>Open the export from the phone (Register → Export). Everything stays in this browser; nothing is uploaded.
+          Recheck on this computer uses Gemini Nano in Chrome, and the cloud only if the site allowed cloud checks.</p>
+      </div>
+      <div id="drop" class="drop">
+        <p><strong>Drop the phone export here</strong> (in-situ-….zip) or <button id="pick-zip" class="link">choose a file</button></p>
+        <input type="file" id="zip-file" accept=".zip,application/zip" hidden />
+      </div>
+      <div id="review-body" hidden>
+        <div class="row summary">
+          <div id="summary" class="grow"></div>
+          <div class="seg" id="filter">
+            <button data-f="review" class="on">Needs review</button><button data-f="all">All</button>
+          </div>
+          <button id="export-csv" class="primary">Download reviewed register (CSV)</button>
+        </div>
+        <div class="split">
+          <div id="list" class="list"></div>
+          <aside id="detail" class="detail"><p class="muted">Select a photo.</p></aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h3 id="confirm-title"></h3>
+      <p id="confirm-text"></p>
+      <menu><button value="cancel" class="ghost">Cancel</button><button value="ok" class="primary">Send</button></menu>
+    </form>
+  </dialog>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

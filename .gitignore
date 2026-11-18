@@ -20,3 +20,8 @@ captures/
 keystore.properties
 # Local probe outputs pulled from the device
 probe-results/
+
+# Web
+web/node_modules/
+web/dist/
+web/.env.local

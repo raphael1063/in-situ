@@ -8,5 +8,8 @@
         <!-- Debug only: import stored photos into the post-capture check pipeline (see DebugImportActivity.kt) -->
         <activity android:name="com.lrlr.digphotocheck.DebugImportActivity" android:exported="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" android:noHistory="true" />
+        <!-- Debug only: write the site guide with the cloud model from the D2 reference photos (see DebugGuideActivity.kt) -->
+        <activity android:name="com.lrlr.digphotocheck.DebugGuideActivity" android:exported="true"
+            android:screenOrientation="portrait" />
     </application>
 </manifest>

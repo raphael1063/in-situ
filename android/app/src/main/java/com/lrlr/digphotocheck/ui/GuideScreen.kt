@@ -63,7 +63,15 @@ fun GuideScreen(
     onCloud: (Boolean) -> Unit,
     onUseGenerated: (typeId: String, text: String, sentence: String) -> Unit,
     onReset: () -> Unit,
+    onImport: (String) -> String?,
 ) {
+    val ctx = LocalContext.current
+    var importMsg by remember { mutableStateOf<String?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importMsg = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+            .map { onImport(it) ?: "Guide imported. It is stored on this phone and works offline." }
+            .getOrElse { "Could not read the file: ${it.message}" }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Site guide", style = MaterialTheme.typography.headlineSmall)
         Card(Modifier.fillMaxWidth()) {
@@ -80,7 +88,13 @@ fun GuideScreen(
                         if (open) Text(t.context, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                TextButton(onReset) { Text("Reset to bundled sample guide") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ importer.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) { Text("Import guide.json") }
+                    TextButton(onReset) { Text("Reset to sample") }
+                }
+                importMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text("Write the guide on a computer with In Situ Desk (cloud, before fieldwork), then import it here.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -138,15 +152,9 @@ private fun name(s: OnDeviceModelStatus) = when (s) {
     OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"; OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"; else -> s.toString()
 }
 
-/** Prompt for writing one type's appearance text from the site's reference photos (D2 method, done by Gemini). */
-private fun guidePrompt(label: String, sentence: String) =
-    "These are reference photos of $label finds from one archaeological excavation site. The recorder describes them as: \"$sentence\"\n" +
-        "Write 5 to 7 plain sentences describing what these finds look like in photos at this site: shape, colour, surface, " +
-        "how they lie or are shown, what they can be confused with and how to tell them apart, and what scales are used. " +
-        "Describe only what you can see in these photos. Write plain prose only."
 
 /**
- * Stub: cloud guide generation for one record type. Sends the selected reference photos + the user's sentence to
+ * Cloud guide generation for one record type (GuideWriter). Sends the selected reference photos + the user's sentence to
  * the cloud model, only after an explicit confirmation. The answer is shown for review before it replaces the guide text.
  */
 @Composable
@@ -164,7 +172,7 @@ private fun GenerateCard(guide: SiteGuide, onUse: (String, String, String) -> Un
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Make a guide from reference photos (cloud, before going to the field)", style = MaterialTheme.typography.titleSmall)
-            Text("Pick 2–6 reference photos of one record type. They are sent to Google's cloud model only after you confirm. Preview feature.",
+            Text("Pick 2–6 reference photos of one record type. They are sent to Google's cloud model only after you confirm.",
                 style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 guide.types.take(5).forEach { t -> FilterChip(typeId == t.id, { typeId = t.id; result = null }, { Text(t.label.substringBefore(" ")) }) }
@@ -193,7 +201,7 @@ private fun GenerateCard(guide: SiteGuide, onUse: (String, String, String) -> Un
                 scope.launch {
                     result = runCatching {
                         val bmps = withContext(Dispatchers.IO) { uris.mapNotNull { loadScaled(ctx, it) } }
-                        Hybrid.cloudOnly(bmps, guidePrompt(guide.type(typeId).label, sentence)).trim()
+                        com.lrlr.digphotocheck.check.GuideWriter.write(bmps, emptyList(), guide.type(typeId).label, sentence).text
                     }.getOrElse { "Could not generate: ${it.message?.take(200)}" }
                     running = false
                 }

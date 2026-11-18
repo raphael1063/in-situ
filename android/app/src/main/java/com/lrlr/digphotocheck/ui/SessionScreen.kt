@@ -80,7 +80,7 @@ fun RegisterScreen(
                 Text("$site · ${records.size} shots · $review need review" + if (checking > 0) " · $checking checking" else "",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export CSV") }
+            OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export") }
         }
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(query, { query = it.filter(Char::isDigit).take(5) }, singleLine = true, placeholder = { Text("Shot #") },

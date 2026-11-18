@@ -83,6 +83,25 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     fun onSaved(file: File, type: String, site: String, cloudAllowed: Boolean): String =
         onSaved(file, CaptureMeta(type, site, cloudAllowed, lastContext, nextShot(site), lastShotType, -1))
 
+    /**
+     * Everything a desk review needs, in one zip for sharing: register.csv, records.json (all check results and boxes),
+     * guide.json (the guide the checks used) and photos/ (the original JPEGs).
+     */
+    fun exportBundle(site: String, guideJson: String, labelOf: (String) -> String): File {
+        val csv = exportCsv(site, labelOf)
+        val rows = _records.value.filter { it.site == site }
+        val day = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "in-situ-${site.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_')}-$day.zip")
+        java.util.zip.ZipOutputStream(f.outputStream().buffered()).use { z ->
+            fun put(name: String, bytes: ByteArray) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(bytes); z.closeEntry() }
+            put("register.csv", csv.readBytes())
+            put("records.json", JSONArray(rows.map { it.toJson() }).toString(1).toByteArray())
+            put("guide.json", guideJson.toByteArray())
+            rows.forEach { r -> file(r).takeIf { it.isFile }?.let { put("photos/${r.fileName}", it.readBytes()) } }
+        }
+        return f
+    }
+
     /** Photo register as CSV (one row per photo, register order), written to cache for sharing. */
     fun exportCsv(site: String, labelOf: (String) -> String): File {
         val rows = _records.value.filter { it.site == site }.sortedWith(compareBy({ it.shot }, { it.createdAt }))

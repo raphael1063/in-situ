@@ -48,6 +48,14 @@ class GuideStore(private val ctx: Context) {
 
     fun save(g: SiteGuide) { file.writeText(g.toJson().toString(1)); _guide.value = g }
 
+    /** Guide written on the desk app (web) or elsewhere: must parse and have the same type ids as the current guide. */
+    fun import(json: String): String? = runCatching {
+        val g = SiteGuide.fromJson(JSONObject(json))
+        require(g.types.isNotEmpty()) { "no find types" }
+        require(g.types.all { it.appearance.isNotBlank() }) { "a find type has no text" }
+        save(g); null
+    }.getOrElse { "Not a valid guide file: ${it.message}" }
+
     fun resetToSample() { file.delete(); _guide.value = bundled() }
 
     /** Replace one type's appearance text (e.g. from cloud guide generation) and mark the guide as edited. */

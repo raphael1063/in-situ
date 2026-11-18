@@ -174,15 +174,16 @@ private fun App(app: DigApp) {
                 Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
                     { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) },
                     onExport = {
-                        val f = app.photos.exportCsv(guide.site) { guide.type(it).label }
+                        val f = app.photos.exportBundle(guide.site, guide.toJson().toString(1)) { guide.type(it).label }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv")
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
                             .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "Photo register — ${guide.site}")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Export photo register"))
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Export photos and register"))
                     })
                 Tab.GUIDE -> GuideScreen(guide, cloud == true, { app.consent.set(guide.site, it) },
                     onUseGenerated = { id, text, s -> app.guides.updateType(id, text, s, "Edited: cloud-generated text for one type (${Ai.CLOUD_MODEL})") },
-                    onReset = { app.guides.resetToSample() })
+                    onReset = { app.guides.resetToSample() },
+                    onImport = { json -> app.guides.import(json) })
             }
         }
     }

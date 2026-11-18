@@ -1,0 +1,20 @@
+{
+  "name": "in-situ-web",
+  "version": "1.0.0",
+  "description": "In Situ desk app: prepare the site guide before fieldwork and review field photos after (desktop Chrome)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "firebase": "^13.4.0",
+    "jszip": "^3.10.2"
+  },
+  "devDependencies": {
+    "vite": "^8.3.8"
+  },
+  "private": true
+}
