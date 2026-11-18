@@ -61,7 +61,7 @@ fun StatusChip(text: String, status: CheckStatus, modifier: Modifier = Modifier,
                 CheckStatus.UNKNOWN -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Text(text, style = MaterialTheme.typography.labelLarge)
+            Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
             if (sub != null) { Spacer(Modifier.width(6.dp)); Text(sub, style = MaterialTheme.typography.labelSmall) }
         }
     }

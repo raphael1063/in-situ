@@ -38,7 +38,7 @@ class LiveAnalyzer : ImageAnalysis.Analyzer {
             var scale = _hints.value.scaleFound
             if (now - lastS > 1_200) {
                 lastS = now
-                val p = ScaleDetector.Params().scaledTo(maxOf(g.w, g.h))
+                val p = ScaleDetector.Params(tilted = false).scaledTo(maxOf(g.w, g.h))
                 val r = ScaleDetector.detect(g.px, g.w, g.h, p)
                 scaleHits = if (r.present) 2 else (scaleHits - 1).coerceAtLeast(0) // keep the chip ~1 cycle after losing it
                 scale = scaleHits > 0

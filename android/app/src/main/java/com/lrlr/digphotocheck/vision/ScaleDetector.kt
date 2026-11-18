@@ -1,6 +1,11 @@
 package com.lrlr.digphotocheck.vision
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -12,7 +17,8 @@ import kotlin.math.sqrt
  * lengths and high contrast (block bar), or a stretch with strong short-period autocorrelation (ruler ticks).
  * A chain only counts if it repeats on >= MIN_STACK adjacent parallel lines.
  *
- * Not ported: the tilted-scale branch (OpenCV LSD segments merged into long lines). Only axis-aligned scales are found.
+ * Tilted scales: [LineSegments] (OpenCV-free LSD port) segments are merged into long straight lines exactly as in
+ * scale.py's tilted_lines(); along each line tilted 8–82° we scan 17 parallel lines (±16 px) with the same chain/stack test.
  * Length parameters are tuned for an 800 px long side; [Params.scaledTo] rescales them for other sizes (live preview).
  */
 object ScaleDetector {
@@ -21,7 +27,9 @@ object ScaleDetector {
         val minRun: Double = 4.0, val maxRun: Double = 90.0, val minRuns: Int = 6, val ratio: Double = 1.5,
         val ratioAdj: Double = 2.2, val flat: Double = 0.25, val minStack: Int = 3,
         val twin: Int = 64, val tlagA: Int = 3, val tlagB: Int = 16, val tacf: Double = 0.5, val tamp: Double = 14.0,
-        val tminLen: Int = 120,
+        val tminLen: Int = 120, val houghMin: Double = 0.10,
+        /** Run the tilted-line branch (post-capture checks); the live preview leaves it off to stay cheap. */
+        val tilted: Boolean = true,
     ) {
         /** Same detector on a [longSide] px image: pixel lengths scale with the image. */
         fun scaledTo(longSide: Int): Params {
@@ -37,7 +45,7 @@ object ScaleDetector {
     }
 
     /** [box] = [y_min, x_min, y_max, x_max] normalized 0-1000 (same convention as the Nano boxes). */
-    data class Result(val present: Boolean, val box: IntArray?, val n: Int, val kinds: Set<String>, val ms: Long)
+    data class Result(val present: Boolean, val box: IntArray?, val n: Int, val kinds: Set<String>, val ms: Long, val tiltedN: Int = 0)
 
     private class Chain(val s: Int, val e: Int, val tr: DoubleArray?, val kind: String)
     private class Group(var l0: Int, var l1: Int, var s: Int, var e: Int, val k: String, var n: Int, var tr: DoubleArray?)
@@ -46,17 +54,72 @@ object ScaleDetector {
     fun detect(g: FloatArray, w: Int, h: Int, p: Params = Params()): Result {
         val t0 = System.nanoTime()
         val found = ArrayList<Pair<String, DoubleArray>>() // kind, [x0, y0, x1, y1]
+        var tiltedFound = 0
         // rows
         val rowLines = (0 until h step p.step).map { y -> FloatArray(w) { x -> g[y * w + x] } }
         for (gr in scan(rowLines, p)) found += gr.k to doubleArrayOf(gr.s.toDouble(), (gr.l0 * p.step).toDouble(), gr.e.toDouble(), (gr.l1 * p.step).toDouble())
         val colLines = (0 until w step p.step).map { x -> FloatArray(h) { y -> g[y * w + x] } }
         for (gr in scan(colLines, p)) found += gr.k to doubleArrayOf((gr.l0 * p.step).toDouble(), gr.s.toDouble(), (gr.l1 * p.step).toDouble(), gr.e.toDouble())
+        if (p.tilted) for ((x1, y1, x2, y2) in tiltedLines(g, w, h, p)) {
+            val ang = abs(Math.toDegrees(atan2(y2 - y1, x2 - x1))) % 90
+            if (ang < 8 || ang > 82) continue // axis-aligned handled by the row/col scan
+            val n = hypot(x2 - x1, y2 - y1).toInt(); if (n < 2) continue
+            val nx = -(y2 - y1) / n; val ny = (x2 - x1) / n
+            val lx = ArrayList<DoubleArray>(); val ly = ArrayList<DoubleArray>(); val prof = ArrayList<FloatArray>()
+            for (o in -16..16 step p.step) {
+                val xs = DoubleArray(n) { (x1 + it / (n - 1.0) * (x2 - x1) + o * nx).coerceIn(0.0, w - 1.0) }
+                val ys = DoubleArray(n) { (y1 + it / (n - 1.0) * (y2 - y1) + o * ny).coerceIn(0.0, h - 1.0) }
+                lx += xs; ly += ys; prof += FloatArray(n) { remap(g, w, h, xs[it], ys[it]) }
+            }
+            for (gr in scan(prof, p)) {
+                var bx0 = Double.MAX_VALUE; var by0 = Double.MAX_VALUE; var bx1 = -Double.MAX_VALUE; var by1 = -Double.MAX_VALUE
+                for (li in intArrayOf(gr.l0, gr.l1)) for (k in intArrayOf(gr.s, min(gr.e, n) - 1)) {
+                    bx0 = min(bx0, lx[li][k]); by0 = min(by0, ly[li][k]); bx1 = max(bx1, lx[li][k]); by1 = max(by1, ly[li][k])
+                }
+                found += gr.k to doubleArrayOf(bx0, by0, bx1, by1)
+                tiltedFound++
+            }
+        }
         var box: IntArray? = null
         if (found.isNotEmpty()) {
             val (_, b) = found.maxBy { max(it.second[2] - it.second[0], it.second[3] - it.second[1]) }
             box = intArrayOf((1000 * b[1] / h).toInt(), (1000 * b[0] / w).toInt(), (1000 * b[3] / h).toInt(), (1000 * b[2] / w).toInt())
         }
-        return Result(found.isNotEmpty(), box, found.size, found.map { it.first }.toSet(), (System.nanoTime() - t0) / 1_000_000)
+        return Result(found.isNotEmpty(), box, found.size, found.map { it.first }.toSet(), (System.nanoTime() - t0) / 1_000_000, tiltedFound)
+    }
+
+    /** cv2.remap(INTER_LINEAR) on a float image: coordinates quantized to 1/32 px (INTER_TAB_SIZE), border constant 0. */
+    private fun remap(g: FloatArray, w: Int, h: Int, x: Double, y: Double): Float {
+        val fx = Math.round(x * 32).toInt(); val fy = Math.round(y * 32).toInt()
+        val ix = fx shr 5; val iy = fy shr 5; val ax = (fx and 31) / 32f; val ay = (fy and 31) / 32f
+        fun px(xx: Int, yy: Int) = if (xx in 0 until w && yy in 0 until h) g[yy * w + xx] else 0f
+        return (px(ix, iy) * (1 - ax) + px(ix + 1, iy) * ax) * (1 - ay) + (px(ix, iy + 1) * (1 - ax) + px(ix + 1, iy + 1) * ax) * ay
+    }
+
+    /** scale.py tilted_lines(): LSD segments (>= 12 px) binned by angle (3°) and offset (6 px) into long lines, longest 40. */
+    fun tiltedLines(g: FloatArray, w: Int, h: Int, p: Params = Params()): List<DoubleArray> {
+        class Bin(val th: Double, val rho: Double, var t0: Double, var t1: Double, var sum: Double)
+        val bins = LinkedHashMap<Long, Bin>()
+        for (s in LineSegments.detect(g, w, h)) {
+            val (x1, y1, x2, y2) = s
+            val ln = hypot(x2 - x1, y2 - y1); if (ln < 12) continue
+            val th = atan2(y2 - y1, x2 - x1).let { ((it % PI) + PI) % PI }
+            val nx = -sin(th); val ny = cos(th)
+            val rho = (x1 + x2) / 2 * nx + (y1 + y2) / 2 * ny
+            val key = Math.floorMod(Math.rint(Math.toDegrees(th) / 3).toLong(), 60L) * 1_000_000L + Math.rint(rho / 6).toLong()
+            val tx = cos(th); val ty = sin(th)
+            val a = x1 * tx + y1 * ty; val b = x2 * tx + y2 * ty
+            val bin = bins.getOrPut(key) { Bin(th, rho, min(a, b), max(a, b), 0.0) }
+            bin.t0 = min(bin.t0, min(a, b)); bin.t1 = max(bin.t1, max(a, b)); bin.sum += ln
+        }
+        val out = ArrayList<Pair<Double, DoubleArray>>()
+        for (b in bins.values) {
+            val ext = b.t1 - b.t0
+            if (ext < p.houghMin * max(w, h) || b.sum < 0.4 * ext) continue
+            val tx = cos(b.th); val ty = sin(b.th); val nx = -ty; val ny = tx
+            out += ext to doubleArrayOf(b.rho * nx + b.t0 * tx, b.rho * ny + b.t0 * ty, b.rho * nx + b.t1 * tx, b.rho * ny + b.t1 * ty)
+        }
+        return out.sortedByDescending { it.first }.take(40).map { it.second }
     }
 
     private fun scan(lines: List<FloatArray>, p: Params): List<Group> {

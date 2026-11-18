@@ -8,6 +8,7 @@ import com.google.firebase.ai.OnDeviceModelOption
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.RequestOptions
 import com.google.firebase.ai.type.content
 
 /**
@@ -38,6 +39,7 @@ object Ai {
         system: String? = null,
         maxOutputTokens: Int? = null,
         cloudModel: String = CLOUD_MODEL,
+        timeoutMs: Long? = null,
     ): GenerativeModel = Firebase.ai(
         backend = GenerativeBackend.googleAI(),
         // Limited-use App Check tokens (recommended in firebase.google.com/docs/ai-logic/app-check) so replay
@@ -46,6 +48,7 @@ object Ai {
     ).generativeModel(
         modelName = cloudModel,
         systemInstruction = system?.takeIf { it.isNotBlank() }?.let { content { text(it) } },
+        requestOptions = timeoutMs?.let { RequestOptions(timeoutInMillis = it) } ?: RequestOptions(),
         onDeviceConfig = OnDeviceConfig(mode = mode, maxOutputTokens = maxOutputTokens, modelOption = option),
     )
 }

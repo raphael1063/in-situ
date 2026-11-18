@@ -67,6 +67,11 @@ class PhotoRepository(ctx: Context, private val guides: GuideStore) {
         try {
             val fin = PhotoChecker(r.cloudAllowed).run(file(r), type) { c -> update { l -> l.map { if (it.id == id) it.withCheck(c) else it } } }
             update { l -> l.map { if (it.id == id) it.copy(state = RecordState.DONE, scaleBox = fin.scaleBox, findBoxes = fin.findBoxes, totalMs = SystemClock.elapsedRealtime() - t0) else it } }
+            _records.value.firstOrNull { it.id == id }?.let { d ->
+                val uid = android.os.Process.myUid()
+                Log.i("DigCheck", "done ${d.id} cloudAllowed=${d.cloudAllowed} total=${d.totalMs} ms " +
+                    "uidTx=${android.net.TrafficStats.getUidTxBytes(uid)} uidRx=${android.net.TrafficStats.getUidRxBytes(uid)} " + d.checks.joinToString(" ") { "${it.key}:${it.source}:${it.status}:${it.ms}" })
+            }
         } catch (t: Throwable) {
             Log.e("DigRepo", "check failed", t)
             update { l -> l.map { rec ->

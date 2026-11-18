@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import com.lrlr.digphotocheck.data.CheckSource
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.Decision
 import com.lrlr.digphotocheck.data.PhotoRecord
@@ -63,7 +64,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, onRetake: () -> 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(c.title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 4.dp))
-                    StatusChip(c.text, c.status, sub = if (c.status == CheckStatus.RUNNING) null else c.source.label)
+                    StatusChip(c.text, c.status, sub = if (c.status == CheckStatus.RUNNING || c.source == CheckSource.NONE) null else c.source.label)
                 }
                 if (c.detail.isNotBlank() && c.status != CheckStatus.RUNNING)
                     Text(c.detail + if (c.ms > 0) " · ${"%.1f".format(c.ms / 1000.0)} s" else "", style = MaterialTheme.typography.bodySmall,

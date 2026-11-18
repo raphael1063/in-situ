@@ -5,5 +5,8 @@
              adb shell am start -n com.lrlr.digphotocheck/.ProbeActivity (extra "phase": status, qset or cloud; see ProbeActivity.kt) -->
         <activity android:name="com.lrlr.digphotocheck.ProbeActivity" android:exported="true"
             android:screenOrientation="portrait" />
+        <!-- Debug only: import stored photos into the post-capture check pipeline (see DebugImportActivity.kt) -->
+        <activity android:name="com.lrlr.digphotocheck.DebugImportActivity" android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:noHistory="true" />
     </application>
 </manifest>

@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 object Hybrid {
     private const val TAG = "DigHybrid"
     const val BUSY_RETRIES = 3
+    const val CLOUD_TIMEOUT_MS = 45_000L
     private val BUSY_WAIT_MS = longArrayOf(2_000, 4_000, 8_000)
 
     sealed interface Outcome {
@@ -39,7 +40,10 @@ object Hybrid {
     private val models = HashMap<Triple<InferenceMode, String, Int>, GenerativeModel>()
 
     private fun model(mode: InferenceMode, system: String, maxTokens: Int) = synchronized(models) {
-        models.getOrPut(Triple(mode, system, maxTokens)) { Ai.model(mode, system = system, maxOutputTokens = maxTokens) }
+        models.getOrPut(Triple(mode, system, maxTokens)) {
+            // Cloud calls get a 45 s request timeout (SDK default 180 s): one hung request blocked the photo queue for 3 min.
+            Ai.model(mode, system = system, maxOutputTokens = maxTokens, timeoutMs = if (mode == InferenceMode.ONLY_IN_CLOUD) CLOUD_TIMEOUT_MS else null)
+        }
     }
 
     suspend fun ask(image: Bitmap, prompt: String, system: String, maxTokens: Int, cloudAllowed: Boolean): Outcome = lock.withLock {
@@ -50,6 +54,7 @@ object Hybrid {
         while (true) {
             try {
                 val r = model(InferenceMode.ONLY_ON_DEVICE, system, maxTokens).generateContent(c)
+                Log.i(TAG, "on-device answer inferenceSource=${r.inferenceSource} ${SystemClock.elapsedRealtime() - t0} ms")
                 return@withLock Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), SystemClock.elapsedRealtime() - t0,
                     if (busy > 0) "on device after $busy busy retries" else "")
             } catch (t: Throwable) {
@@ -65,19 +70,26 @@ object Hybrid {
                 break
             }
         }
-        if (!cloudAllowed) return@withLock Outcome.NotChecked(reason, SystemClock.elapsedRealtime() - t0)
+        if (!cloudAllowed) {
+            Log.i(TAG, "no cloud call (site consent off): $reason")
+            return@withLock Outcome.NotChecked(reason, SystemClock.elapsedRealtime() - t0)
+        }
         cloud(c, system, maxTokens, t0, reason)
     }
 
     private suspend fun cloud(c: com.google.firebase.ai.type.Content, system: String, maxTokens: Int, t0: Long, why: String): Outcome {
         repeat(2) { attempt ->
+            Log.i(TAG, "cloud call ${Ai.CLOUD_MODEL} attempt ${attempt + 1} ($why)")
             try {
                 val r = model(InferenceMode.ONLY_IN_CLOUD, system, maxTokens).generateContent(c)
+                Log.i(TAG, "cloud answer inferenceSource=${r.inferenceSource} ${SystemClock.elapsedRealtime() - t0} ms")
                 return Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), SystemClock.elapsedRealtime() - t0, "$why → cloud")
             } catch (t: Throwable) {
                 Log.w(TAG, "cloud failed: ${t.javaClass.simpleName}: ${t.message?.take(200)}")
                 val msg = t.message.orEmpty()
-                val overloaded = msg.contains("503") || msg.contains("high demand", true) || msg.contains("overloaded", true)
+                val overloaded = msg.contains("503") || msg.contains("high demand", true) || msg.contains("overloaded", true) ||
+                    t.javaClass.simpleName == "RequestTimeoutException" // retried once
+
                 if (attempt == 0 && overloaded) delay(5_000)
                 else return Outcome.NotChecked("$why; cloud failed (${t.javaClass.simpleName})", SystemClock.elapsedRealtime() - t0)
             }
