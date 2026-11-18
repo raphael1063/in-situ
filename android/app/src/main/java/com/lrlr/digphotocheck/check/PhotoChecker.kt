@@ -4,6 +4,7 @@ import com.lrlr.digphotocheck.data.CheckResult
 import com.lrlr.digphotocheck.data.CheckSource
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.GuideType
+import com.lrlr.digphotocheck.data.ShotTypes
 import com.lrlr.digphotocheck.vision.Gray
 import com.lrlr.digphotocheck.vision.Quality
 import com.lrlr.digphotocheck.vision.ScaleDetector
@@ -31,7 +32,7 @@ enum class Framing(val text: String, val status: CheckStatus) {
     OK("Margin OK", CheckStatus.OK),
     ADD_MARGIN("Add margin", CheckStatus.WARN),
     CUT("Possibly cut off", CheckStatus.WARN),
-    UNCLEAR("Can't tell", CheckStatus.UNKNOWN);
+    UNCLEAR("Framing unclear", CheckStatus.UNKNOWN);
 
     companion object {
         const val SAFE = 50      // 5% of 1000
@@ -50,7 +51,9 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
 
     class Final(val scaleBox: IntArray?, val findBoxes: List<IntArray>)
 
-    suspend fun run(file: File, type: GuideType, onResult: suspend (CheckResult) -> Unit): Final {
+    suspend fun run(file: File, type: GuideType, shotType: String, onResult: suspend (CheckResult) -> Unit): Final {
+        val wantScale = ShotTypes.checksScale(shotType)
+        val wantFind = ShotTypes.checksFind(shotType)
         // 1. rule checks on an 800 px copy
         val small = Gray.decodeUpright(file, 800)
         val g = Gray.fromBitmap(small)
@@ -59,12 +62,17 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
             if (q.blurry) "Check focus" else "Focus OK", "Laplacian variance %.0f (guide threshold %.0f)".format(q.lapVar, Quality.BLUR_LAPVAR), CheckSource.RULE))
         onResult(CheckResult("light", "Light", if (q.dark) CheckStatus.WARN else CheckStatus.OK,
             if (q.dark) "Photo looks dark" else "Light OK", "Mean brightness %.0f".format(q.mean), CheckSource.RULE))
+        if (!wantScale && !wantFind) return Final(null, emptyList())
         val sc = ScaleDetector.detect(g.px, g.w, g.h)
-        if (sc.present) onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))
-        else onResult(CheckResult("scale", "Scale", CheckStatus.RUNNING, "Checking scale…", source = CheckSource.NANO))
+        if (wantScale && sc.present) onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))
+        else if (wantScale) onResult(CheckResult("scale", "Scale", CheckStatus.RUNNING, "Checking scale…", source = CheckSource.NANO))
 
         // 2. Nano questions on a 1024 px copy
         val img = Gray.decodeUpright(file, 1024)
+        if (!wantFind) {
+            if (wantScale && !sc.present) onResult(scaleResult(Hybrid.ask(img, Prompts.CHECK, "", Prompts.MAX_TOKENS, cloudAllowed)))
+            return Final(sc.box.takeIf { wantScale }, emptyList())
+        }
         onResult(CheckResult("type", "Find", CheckStatus.RUNNING, "Checking find…", source = CheckSource.NANO))
         onResult(CheckResult("frame", "Framing", CheckStatus.RUNNING, "Checking framing…", source = CheckSource.NANO))
 
@@ -96,8 +104,8 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
         val present = j.optBoolean("find_present", false)
         val name = j.optString("main_find", "none").ifBlank { "none" }
         return if (!present || name.equals("none", true))
-            CheckResult("type", "Find", CheckStatus.WARN, "No find seen", "Context sheet: ${t.label}. No find was recognized in the photo." + note(o), src(o), o.ms)
-        else CheckResult("type", "Find", CheckStatus.OK, "Find: $name", "Context sheet: ${t.label}. Compare with the find in the photo." + note(o), src(o), o.ms)
+            CheckResult("type", "Find", CheckStatus.WARN, "Find not confirmed", "Expected: ${t.label}. The find could not be confirmed in the photo; check it is in view." + note(o), src(o), o.ms)
+        else CheckResult("type", "Find", CheckStatus.OK, "Find: $name", "Expected: ${t.label}. Compare with the find in the photo." + note(o), src(o), o.ms)
     }
 
     private fun scaleResult(o: Hybrid.Outcome): CheckResult {
@@ -107,7 +115,7 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
         val v = j?.opt("scale_visible") as? Boolean
             ?: return CheckResult("scale", "Scale", CheckStatus.UNKNOWN, "Can't tell", "Unreadable answer: ${o.text.take(120)}", src(o), o.ms)
         return if (v) CheckResult("scale", "Scale", CheckStatus.OK, "Scale seen", "Pattern detector found none; Nano sees a scale." + note(o), src(o), o.ms)
-        else CheckResult("scale", "Scale", CheckStatus.WARN, "No scale seen", "Add a scale or ranging rod next to the find." + note(o), src(o), o.ms)
+        else CheckResult("scale", "Scale", CheckStatus.WARN, "Scale not confirmed", "No scale could be confirmed. If there is none, add a scale or ranging rod and retake." + note(o), src(o), o.ms)
     }
 
     private fun notChecked(key: String, title: String, o: Hybrid.Outcome.NotChecked) = CheckResult(

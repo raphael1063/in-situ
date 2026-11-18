@@ -95,6 +95,12 @@ private fun App(app: DigApp) {
     var context by rememberSaveable { mutableStateOf(app.photos.lastContext) }
     var shotType by rememberSaveable { mutableStateOf(app.photos.lastShotType) }
     var shotOverride by rememberSaveable { mutableStateOf<Int?>(null) }
+    var retakeOf by rememberSaveable { mutableStateOf("") }
+    fun linkOf(r: com.lrlr.digphotocheck.data.PhotoRecord): String? {
+        val orig = records.firstOrNull { it.id == r.retakeOf }
+        val newer = records.firstOrNull { it.retakeOf == r.id }
+        return orig?.let { "Retake of #%04d".format(it.shot) } ?: newer?.let { "Retaken as #%04d".format(it.shot) }
+    }
     val shot = shotOverride ?: app.photos.nextShot(guide.site, records)
     // Kept running at app level so the direction is already settled when the camera tab comes back from a result.
     val heading by rememberHeading()
@@ -117,8 +123,12 @@ private fun App(app: DigApp) {
         BackHandler { openId = null }
         Scaffold { pad ->
             Box(Modifier.padding(pad)) {
-                ResultScreen(open, app.photos.file(open), guide.type(open.type).label,
-                    onRetake = { app.photos.decide(open.id, Decision.RETAKE); openId = null; tab = Tab.CAPTURE },
+                ResultScreen(open, app.photos.file(open), guide.type(open.type).label, linkOf(open),
+                    onRetake = {
+                        // Same register line as the original; the new shot is linked when it is saved.
+                        retakeOf = open.id; context = open.context; shotType = open.shotType; typeId = open.type
+                        openId = null; tab = Tab.CAPTURE
+                    },
                     onKeep = { app.photos.decide(open.id, Decision.KEPT); openId = null },
                     onRecheck = { app.photos.recheck(open.id) })
             }
@@ -154,15 +164,15 @@ private fun App(app: DigApp) {
                     last = lastShot, lastFile = lastShot?.let { app.photos.file(it) },
                     newFile = { app.photos.newPhotoFile(guide.site, context, shot) },
                     onSaved = { f, bearing ->
-                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing))
-                        shotOverride = null
+                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing, retakeOf))
+                        shotOverride = null; retakeOf = ""
                     },
                     onOpen = { openId = it.id },
                     onCloudChip = { tab = Tab.GUIDE },
                     heading = heading,
                 )
                 Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
-                    { guide.type(it).label }, { openId = it.id },
+                    { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) },
                     onExport = {
                         val f = app.photos.exportCsv(guide.site) { guide.type(it).label }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)

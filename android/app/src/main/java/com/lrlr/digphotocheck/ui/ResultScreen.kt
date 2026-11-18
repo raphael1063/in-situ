@@ -15,6 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.lrlr.digphotocheck.data.ShotTypes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -38,46 +45,77 @@ import java.util.Date
 
 private val ORDER = listOf("scale", "type", "frame", "focus", "light")
 
+/** The one thing to do about a photo, worst problem first (shown above the details). */
+fun nextAction(r: PhotoRecord): String? {
+    if (r.state == RecordState.CHECKING) return null
+    val c = r.checks.associateBy { it.key }
+    fun warn(k: String) = c[k]?.status == CheckStatus.WARN
+    return when {
+        r.notCheckedOnDevice -> "Not checked on this phone. The photo is saved; look at it yourself before moving on."
+        c["frame"]?.text == "Possibly cut off" -> "A find may be cut off. Step back or re-centre and retake."
+        warn("scale") -> "Scale not confirmed. Put a scale or ranging rod in view and retake if there isn't one."
+        warn("focus") -> "May be blurry. Hold steady, tap to focus and retake."
+        warn("type") -> "The expected find couldn't be confirmed. Check it is in view and not covered."
+        c["frame"]?.text == "Add margin" -> "Leave a little more space around the find next time."
+        warn("light") -> "Looks dark. Shade the area evenly or wait for steady light."
+        r.hasIssues -> "Some checks couldn't decide. Have a quick look."
+        else -> null
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit) {
+fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit) {
     val bmp = rememberPhoto(file, 1200)
+    var details by rememberSaveable(r.id) { mutableStateOf(false) }
+    val action = nextAction(r)
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             when {
-                r.state == RecordState.CHECKING -> "Saved. Checking…"
-                r.needsReview -> "Saved. Please take a look"
-                else -> "Saved. Looks good"
+                r.state == RecordState.CHECKING -> "Saved · checking…"
+                action != null -> "Saved · needs a look"
+                else -> "Saved · looks good"
             },
             style = MaterialTheme.typography.headlineSmall,
         )
-        Text("$typeLabel · ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))} · Cloud ${if (r.cloudAllowed) "on" else "off"} for this site",
+        if (action != null) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+            Text(action, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
+        }
+        Text((if (r.shot > 0) "#%04d · ".format(r.shot) else "") + "${ShotTypes.of(r.shotType).label} · Ctx ${r.context.ifBlank { "—" }}" +
+            (if (ShotTypes.checksFind(r.shotType)) " · $typeLabel" else "") + " · ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        link?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
         val ratio = bmp?.let { it.width.toFloat() / it.height } ?: (3f / 4f)
         Box(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally).aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
             bmp?.let { Image(it.asImageBitmap(), "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
-            if (bmp != null) SafeFrameOverlay(findBoxes = r.findBoxes, scaleBox = r.scaleBox)
+            if (bmp != null && ShotTypes.checksFind(r.shotType)) SafeFrameOverlay(findBoxes = r.findBoxes, scaleBox = r.scaleBox)
         }
-        Text("Checks are guidance only. The photo is already saved.", style = MaterialTheme.typography.bodySmall)
         val checks = r.checks.sortedBy { ORDER.indexOf(it.key) }
-        checks.forEach { c ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(c.title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 4.dp))
-                    StatusChip(c.text, c.status, sub = if (c.status == CheckStatus.RUNNING || c.source == CheckSource.NONE) null else c.source.label)
-                }
-                if (c.detail.isNotBlank() && c.status != CheckStatus.RUNNING)
-                    Text(c.detail + if (c.ms > 0) " · ${"%.1f".format(c.ms / 1000.0)} s" else "", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            checks.forEach { c -> StatusChip(c.text, c.status) }
         }
-        if (r.state == RecordState.DONE) Text("All checks: ${"%.1f".format(r.totalMs / 1000.0)} s", style = MaterialTheme.typography.bodySmall)
-        if (r.decision != Decision.NONE) Text(if (r.decision == Decision.KEPT) "Marked: kept" else "Marked: retake requested (original kept)", style = MaterialTheme.typography.labelMedium)
-        if (r.state == RecordState.DONE && r.needsReview) TextButton(onRecheck) { Text("Run checks again") }
+        TextButton({ details = !details }) { Text(if (details) "Hide details" else "Details: where each check ran, timings") }
+        if (details) {
+            checks.forEach { c ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("${c.title} · ${if (c.status == CheckStatus.RUNNING) "running" else c.source.label}" + if (c.ms > 0) " · ${"%.1f".format(c.ms / 1000.0)} s" else "",
+                        style = MaterialTheme.typography.labelLarge)
+                    if (c.detail.isNotBlank() && c.status != CheckStatus.RUNNING)
+                        Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (r.state == RecordState.DONE) Text("All checks: ${"%.1f".format(r.totalMs / 1000.0)} s · Cloud ${if (r.cloudAllowed) "allowed" else "off"} for this site",
+                style = MaterialTheme.typography.bodySmall)
+            if (r.state == RecordState.DONE && r.hasIssues) TextButton(onRecheck) { Text("Run checks again") }
+        }
+        Text("Checks are guidance only. The photo is already saved and is never deleted here.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (r.decision != Decision.NONE) Text(if (r.decision == Decision.KEPT) "Marked reviewed" else "Retake taken (this original is kept)", style = MaterialTheme.typography.labelMedium)
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onRetake, Modifier.weight(1f)) { Text("Retake") }
-        Button(onKeep, Modifier.weight(1f)) { Text("Keep") }
+        Button(onKeep, Modifier.weight(1f)) { Text(if (action == null) "Done" else "Mark reviewed") }
     }
     }
 }

@@ -65,7 +65,7 @@ object Hybrid {
                 val ms = SystemClock.elapsedRealtime() - t0
                 Log.i(TAG, "prefer-on-device answer inferenceSource=${r.inferenceSource} $ms ms")
                 return Outcome.Answer(r.text.orEmpty(), r.inferenceSource.toString(), ms,
-                    if (isCloud(r.inferenceSource)) "Nano couldn't answer → cloud" else "")
+                    if (isCloud(r.inferenceSource)) "checked in cloud" else "")
             } catch (t: Throwable) {
                 Log.w(TAG, "prefer-on-device failed: code=${genAiCode(t)} ${t.javaClass.simpleName}: ${t.message?.take(200)}")
                 val msg = t.message.orEmpty()

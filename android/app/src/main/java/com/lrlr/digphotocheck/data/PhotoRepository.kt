@@ -41,7 +41,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
 
     /** What the recorder set on the capture screen; kept across app restarts like a paper register's current line. */
     data class CaptureMeta(val type: String, val site: String, val cloudAllowed: Boolean, val context: String, val shot: Int,
-                           val shotType: String, val bearing: Int)
+                           val shotType: String, val bearing: Int, val retakeOf: String = "")
 
     var lastContext: String
         get() = prefs.getString("context", "") ?: ""
@@ -71,8 +71,11 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     /** Called right after ImageCapture saved [file]: the record exists (and is persisted) before any check runs. */
     fun onSaved(file: File, m: CaptureMeta): String {
         val r = PhotoRecord(file.nameWithoutExtension, file.name, m.type, m.site, System.currentTimeMillis(), m.cloudAllowed,
-            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing)
-        scope.launch { update { it + r }; check(r.id) }
+            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf)
+        scope.launch {
+            update { l -> l.map { if (it.id == m.retakeOf) it.copy(decision = Decision.RETAKE) else it } + r }
+            check(r.id)
+        }
         return r.id
     }
 
@@ -86,13 +89,14 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         val dup = duplicateShots(site, rows)
-        val out = StringBuilder("shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,cloud_allowed,duplicate_shot\n")
+        val out = StringBuilder("shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,cloud_allowed,duplicate_shot\n")
         rows.forEach { r ->
-            val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.needsReview -> "needs review"; else -> "looks good" }
+            val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.hasIssues -> "has warnings"; else -> "looks good" }
             val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
             out.append(listOf(r.shot.toString(), q(r.fileName), q(r.site), q(r.context), q(ShotTypes.of(r.shotType).label), q(labelOf(r.type)),
                 if (r.bearing >= 0) r.bearing.toString() else "", compass8(r.bearing), time.format(Date(r.createdAt)), status, q(warn),
-                r.decision.name.lowercase(Locale.US), r.cloudAllowed.toString(), (r.shot in dup).toString()).joinToString(",")).append('\n')
+                when (r.decision) { Decision.KEPT -> "reviewed"; Decision.RETAKE -> "retaken"; else -> "" },
+                rows.firstOrNull { it.id == r.retakeOf }?.shot?.toString().orEmpty(), r.cloudAllowed.toString(), (r.shot in dup).toString()).joinToString(",")).append('\n')
         }
         val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
         f.writeText(out.toString())
@@ -116,7 +120,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val t0 = SystemClock.elapsedRealtime()
         val type = guides.guide.value.type(r.type)
         try {
-            val fin = PhotoChecker(r.cloudAllowed).run(file(r), type) { c -> update { l -> l.map { if (it.id == id) it.withCheck(c) else it } } }
+            val fin = PhotoChecker(r.cloudAllowed).run(file(r), type, r.shotType) { c -> update { l -> l.map { if (it.id == id) it.withCheck(c) else it } } }
             update { l -> l.map { if (it.id == id) it.copy(state = RecordState.DONE, scaleBox = fin.scaleBox, findBoxes = fin.findBoxes, totalMs = SystemClock.elapsedRealtime() - t0) else it } }
             _records.value.firstOrNull { it.id == id }?.let { d ->
                 val uid = android.os.Process.myUid()

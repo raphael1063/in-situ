@@ -32,6 +32,7 @@ data class CheckResult(
 }
 
 enum class RecordState { CHECKING, DONE }
+/** What the person did after the checks. KEPT is shown as "Reviewed"; RETAKE keeps the original and links the new shot. */
 enum class Decision { NONE, KEPT, RETAKE }
 
 data class PhotoRecord(
@@ -52,10 +53,14 @@ data class PhotoRecord(
     val shot: Int = 0,          // shot number, unique per site
     val shotType: String = "",  // ShotTypes id
     val bearing: Int = -1,      // degrees from north the camera faced (or the phone's top for overhead shots); -1 unknown
+    val retakeOf: String = "",  // id of the photo this one replaces (the original is kept, marked RETAKE)
 ) {
     /** Any warning, unknown result or a check that could not run → a person should look at it. */
     val needsReview: Boolean
-        get() = state == RecordState.DONE && checks.any { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
+        get() = state == RecordState.DONE && decision == Decision.NONE && hasIssues
+
+    /** Any warning or unknown result, whether or not a person has dealt with it yet. */
+    val hasIssues: Boolean get() = checks.any { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
 
     val notCheckedOnDevice: Boolean get() = checks.any { it.source == CheckSource.NONE && it.status == CheckStatus.UNKNOWN }
 
@@ -66,7 +71,7 @@ data class PhotoRecord(
         .put("checks", JSONArray(checks.map { it.toJson() }))
         .put("findBoxes", JSONArray(findBoxes.map { JSONArray(it.toList()) }))
         .put("scaleBox", scaleBox?.let { JSONArray(it.toList()) }).put("totalMs", totalMs)
-        .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing)
+        .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing).put("retakeOf", retakeOf)
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -80,7 +85,7 @@ data class PhotoRecord(
                 (0 until ch.length()).map { CheckResult.fromJson(ch.getJSONObject(it)) },
                 (0 until fb.length()).map { box(fb.getJSONArray(it)) },
                 o.optJSONArray("scaleBox")?.let { box(it) }, o.optLong("totalMs"),
-                o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1),
+                o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1), o.optString("retakeOf"),
             )
         }
     }
@@ -98,6 +103,11 @@ object ShotTypes {
         Shot("working", "Working shot", "Working"),
     )
     fun of(id: String) = all.firstOrNull { it.id == id } ?: all.first()
+
+    /** Which checks a shot type gets. Only find shots are checked for the find and its framing; context and section
+     *  shots need a scale but not an individual find; working shots only get focus and light. */
+    fun checksFind(id: String) = of(id).id == "find"
+    fun checksScale(id: String) = of(id).id != "working"
 }
 
 /** 8-point compass label for a bearing in degrees, e.g. 47 → "NE". */

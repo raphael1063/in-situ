@@ -154,7 +154,8 @@ fun CaptureScreen(
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Box(Modifier.aspectRatio(3f / 4f, matchHeightConstraintsFirst = true)) {
                 AndroidView({ previewView }, Modifier.matchParentSize())
-                SafeFrameOverlay()
+                val findShot = ShotTypes.checksFind(shotType)
+                if (findShot) SafeFrameOverlay()
                 Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (hints.ready) {
                         if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
@@ -162,7 +163,7 @@ fun CaptureScreen(
                         if (hints.scaleFound) StatusChip("Scale found", CheckStatus.OK)
                     }
                 }
-                Text("Keep finds inside the dashed frame", color = Color.White, style = MaterialTheme.typography.labelMedium,
+                if (findShot) Text("Keep finds inside the dashed frame", color = Color.White, style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).background(Color(0x66000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
                 error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp)) }
             }
@@ -195,7 +196,7 @@ fun CaptureScreen(
                         })
                 },
             ) {}
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { FindTypeButton(guide, typeId, onType) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (ShotTypes.checksFind(shotType)) FindTypeButton(guide, typeId, onType) }
         }
     }
 }

@@ -61,6 +61,7 @@ fun RegisterScreen(
     labelOf: (String) -> String,
     onOpen: (PhotoRecord) -> Unit,
     onExport: () -> Unit,
+    linkOf: (PhotoRecord) -> String?,
 ) {
     var reviewOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -96,7 +97,7 @@ fun RegisterScreen(
                         Text((if (ctx.isBlank()) "No context" else "Context $ctx") + " · ${rows.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp))
                     }
                 }
-                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shot in duplicates, fileOf(r), labelOf(r.type)) { onOpen(r) }; HorizontalDivider() }
+                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shot in duplicates, fileOf(r), labelOf(r.type), linkOf(r)) { onOpen(r) }; HorizontalDivider() }
             }
         }
     }
@@ -104,7 +105,7 @@ fun RegisterScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabel: String, onClick: () -> Unit) {
+private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabel: String, link: String?, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val bmp = rememberPhoto(file, 200)
         Box(Modifier.size(72.dp).clip(RoundedCornerShape(8.dp))) {
@@ -113,19 +114,23 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val status = when {
                 r.state == RecordState.CHECKING -> "Checking…"
+                r.decision == Decision.RETAKE -> "Retaken"
+                r.decision == Decision.KEPT -> "Reviewed"
                 r.notCheckedOnDevice -> "Not checked on device — saved"
                 r.needsReview -> "Needs review"
                 else -> "Looks good"
             }
             Text((if (r.shot > 0) "#%04d".format(r.shot) else "—") + " · ${ShotTypes.of(r.shotType).label}" +
                 if (r.bearing >= 0) " · ${compass8(r.bearing)} ${r.bearing}°" else "", style = MaterialTheme.typography.titleSmall)
-            Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))} · $findLabel · ${r.fileName}",
+            Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}" + (if (ShotTypes.checksFind(r.shotType)) " · $findLabel" else "") + " · ${r.fileName}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(status + when (r.decision) { Decision.KEPT -> " · kept"; Decision.RETAKE -> " · retake requested"; else -> "" },
-                style = MaterialTheme.typography.bodySmall)
+            Text(if (r.decision == Decision.RETAKE && link != null) link else status + (link?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (duplicate) StatusChip("Duplicate shot #", CheckStatus.WARN)
-                r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.forEach { StatusChip(it.text, it.status) }
+                // Main problem only; the rest is a count (details are on the photo's own screen).
+                val issues = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
+                if (r.decision == Decision.NONE) issues.firstOrNull()?.let { StatusChip(it.text, it.status) }
+                if (r.decision == Decision.NONE && issues.size > 1) Text("+${issues.size - 1} more", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
