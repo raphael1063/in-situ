@@ -37,8 +37,14 @@ object Ai {
         option: OnDeviceModelOption = OnDeviceModelOption.STABLE,
         system: String? = null,
         maxOutputTokens: Int? = null,
-    ): GenerativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
-        modelName = CLOUD_MODEL,
+        cloudModel: String = CLOUD_MODEL,
+    ): GenerativeModel = Firebase.ai(
+        backend = GenerativeBackend.googleAI(),
+        // Limited-use App Check tokens (recommended in firebase.google.com/docs/ai-logic/app-check) so replay
+        // protection can be turned on later without an app update.
+        useLimitedUseAppCheckTokens = true,
+    ).generativeModel(
+        modelName = cloudModel,
         systemInstruction = system?.takeIf { it.isNotBlank() }?.let { content { text(it) } },
         onDeviceConfig = OnDeviceConfig(mode = mode, maxOutputTokens = maxOutputTokens, modelOption = option),
     )

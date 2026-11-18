@@ -36,8 +36,9 @@ import java.util.Locale
  * Debug-only measurement mode (port of nano-probe's qset phase onto Firebase AI Logic).
  *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase status [--es opt STABLE|PREVIEW|PREVIEW_FAST]
  *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase qset --es set <set.json> --es files <list.txt>
- *        [--es dir bulk] [--es opt STABLE] [--es mode ONLY_ON_DEVICE]
- *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase cloud [--es image <file in bulk/>]
+ *        [--es dir bulk] [--es opt STABLE] [--es mode ONLY_ON_DEVICE|PREFER_ON_DEVICE|...] [--es model <cloud model>]
+ *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase cloud [--es image <file in bulk/>] [--es model <cloud model>]
+ * Cloud calls need App Check: the debug build uses the debug provider, whose secret must be registered (see AppCheckSetup).
  * Inputs live in the app's external files dir (bulk/labels.json, set JSON, photo list, photos).
  * Output: <phase>-<time>.json in the external files dir, same row shape as nano-probe plus inferenceSource.
  * The activity keeps the screen on: on-device inference only runs while the app is in the foreground.
@@ -55,7 +56,7 @@ class ProbeActivity : Activity() {
         val phase = intent.getStringExtra("phase") ?: "status"
         scope.launch {
             val out = JSONObject().put("phase", phase).put("startedAt", now()).put("batteryStart", battery())
-                .put("sdk", "firebase-ai 18.2.0 + firebase-ai-ondevice 16.0.0-beta08").put("cloudModel", Ai.CLOUD_MODEL)
+                .put("sdk", "firebase-bom 35.2.0 (firebase-ai 18.2.0, appcheck 20.1.0) + firebase-ai-ondevice 16.0.0-beta08").put("cloudModel", Ai.CLOUD_MODEL)
             try {
                 when (phase) {
                     "status" -> status(out)
@@ -132,6 +133,8 @@ class ProbeActivity : Activity() {
         val ctxs = qs.optJSONObject("contexts") ?: JSONObject()
         val calls = qs.getJSONArray("calls")
         val mode = Ai.mode(intent.getStringExtra("mode")); val opt = Ai.option(intent.getStringExtra("opt"))
+        val cm = intent.getStringExtra("model") ?: Ai.CLOUD_MODEL
+        out.put("cloudModel", cm).put("appCheckProvider", AppCheckSetup.PROVIDER)
         out.put("set", setName).put("filesList", intent.getStringExtra("files")).put("setJson", qs)
             .put("mode", mode.toString()).put("modelOption", opt.toString())
         val models = HashMap<Pair<String, Int>, GenerativeModel>()
@@ -142,7 +145,7 @@ class ProbeActivity : Activity() {
                 val call = calls.getJSONObject(c)
                 val sys = call.optString("system", "").replace("{CTX}", ctxs.optString(rctx[file] ?: "", "")).trim()
                 val maxTok = call.optInt("max_tokens", 256)
-                val m = models.getOrPut(sys to maxTok) { Ai.model(mode, opt, sys, maxTok) }
+                val m = models.getOrPut(sys to maxTok) { Ai.model(mode, opt, sys, maxTok, cm) }
                 if (i == 0 && c == 0) out.put("modelName", runCatching { m.onDeviceExtension?.getModelName() }.getOrNull())
                 val r = patient(m, content { image(bmp); text(call.getString("prompt")) })
                     .put("file", file).put("call", call.getString("id"))
@@ -156,22 +159,39 @@ class ProbeActivity : Activity() {
 
     /** Cloud sanity check: ONLY_IN_CLOUD text call, and one image call if --es image is given. */
     private suspend fun cloudPhase(out: JSONObject) {
-        val m = Ai.model(InferenceMode.ONLY_IN_CLOUD)
+        val cm = intent.getStringExtra("model") ?: Ai.CLOUD_MODEL
+        out.put("cloudModel", cm).put("appCheckProvider", AppCheckSetup.PROVIDER)
+        val m = Ai.model(InferenceMode.ONLY_IN_CLOUD, cloudModel = cm)
         val rows = JSONArray()
-        rows.put(timed(m, content { text("Reply with exactly: OK") }, stream = false).put("kind", "text"))
+        rows.put(overloadRetry(m, content { text("Reply with exactly: OK") }).put("kind", "text"))
         log("cloud text ${rows.optJSONObject(0)}")
         intent.getStringExtra("image")?.let { name ->
             val bmp = BitmapFactory.decodeFile(File(File(getExternalFilesDir(null), "bulk"), name).absolutePath)
-            val r = timed(m, content {
+            val r = overloadRetry(m, content {
                 image(bmp)
                 text("Check this archaeology photo. Answer with only a JSON object: {\"find_present\": true or false, \"main_find\": short string or \"none\", \"scale_visible\": true or false}.")
-            }, stream = false).put("kind", "image").put("file", name)
+            }).put("kind", "image").put("file", name)
             rows.put(r); log("cloud image $r")
         }
         out.put("rows", rows)
     }
 
     // ---------- helpers ----------
+
+    /** Non-streaming call; on cloud "high demand"/503/429 waits 20s and retries (max 6), recording each attempt's error. */
+    private suspend fun overloadRetry(m: GenerativeModel, c: Content): JSONObject {
+        val attempts = JSONArray()
+        while (true) {
+            val r = timed(m, c, stream = false)
+            val msg = r.optJSONObject("error")?.optString("message").orEmpty()
+            val overloaded = msg.contains("high demand", true) || msg.contains("overloaded", true) ||
+                msg.contains("503") || msg.contains("429") || msg.contains("Deadline expired", true) || msg.contains("RESOURCE_EXHAUSTED")
+            if (!overloaded || attempts.length() >= 6) return r.put("overloadRetries", attempts.length()).put("overloadErrors", attempts)
+            attempts.put(JSONObject().put("totalMs", r.optLong("totalMs")).put("message", msg.take(160)))
+            log("cloud overloaded, retry ${attempts.length()} in 20s")
+            delay(20_000)
+        }
+    }
 
     /** Like timed(), but on BUSY/quota waits 30s and retries (max 40 times), recording the wait. */
     private suspend fun patient(m: GenerativeModel, c: Content): JSONObject {
@@ -225,7 +245,7 @@ class ProbeActivity : Activity() {
 
     /** Records the exception chain; pulls ML Kit GenAiException.errorCode by reflection (not a direct dependency). */
     private fun err(t: Throwable): JSONObject {
-        val o = JSONObject().put("class", t.javaClass.name).put("message", t.message?.take(300))
+        val o = JSONObject().put("class", t.javaClass.name).put("message", t.message?.take(1200))
         val chain = StringBuilder()
         var c: Throwable? = t
         while (c != null) {

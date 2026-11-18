@@ -20,9 +20,16 @@ android {
     }
 }
 dependencies {
-    // Firebase AI Logic + hybrid on-device (versions per firebase.google.com/docs/ai-logic/hybrid/android/get-started, 2026-11-18).
-    // The on-device SDK is not in the Firebase BoM yet, so versions are pinned directly.
-    implementation("com.google.firebase:firebase-ai:18.2.0")
+    // Firebase BoM 35.2.0 (latest on Google Maven, 2026-11-18): firebase-ai 18.2.0, firebase-appcheck* 20.1.0.
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-ai")
+    // App Check (firebase.google.com/docs/ai-logic/app-check): debug provider only in debug builds,
+    // Play Integrity only in release builds, so the debug provider never ships.
+    implementation("com.google.firebase:firebase-appcheck")
+    debugImplementation("com.google.firebase:firebase-appcheck-debug")
+    releaseImplementation("com.google.firebase:firebase-appcheck-playintegrity")
+    // The on-device SDK is not in the Firebase BoM yet, so its version is pinned directly
+    // (firebase.google.com/docs/ai-logic/hybrid/android/get-started).
     implementation("com.google.firebase:firebase-ai-ondevice:16.0.0-beta08")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
