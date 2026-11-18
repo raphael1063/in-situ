@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Measurement mode, debug builds only:
+             adb shell am start -n com.lrlr.digphotocheck/.ProbeActivity (extra "phase": status, qset or cloud; see ProbeActivity.kt) -->
+        <activity android:name="com.lrlr.digphotocheck.ProbeActivity" android:exported="true"
+            android:screenOrientation="portrait" />
+    </application>
+</manifest>

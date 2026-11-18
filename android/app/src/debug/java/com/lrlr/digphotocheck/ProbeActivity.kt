@@ -1,0 +1,259 @@
+package com.lrlr.digphotocheck
+
+import android.app.Activity
+import android.graphics.BitmapFactory
+import android.os.BatteryManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.WindowManager
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.OnDeviceModelOption
+import com.google.firebase.ai.ondevice.DownloadStatus
+import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
+import com.google.firebase.ai.ondevice.OnDeviceModelStatus
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.PublicPreviewAPI
+import com.google.firebase.ai.type.content
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Debug-only measurement mode (port of nano-probe's qset phase onto Firebase AI Logic).
+ *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase status [--es opt STABLE|PREVIEW|PREVIEW_FAST]
+ *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase qset --es set <set.json> --es files <list.txt>
+ *        [--es dir bulk] [--es opt STABLE] [--es mode ONLY_ON_DEVICE]
+ *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase cloud [--es image <file in bulk/>]
+ * Inputs live in the app's external files dir (bulk/labels.json, set JSON, photo list, photos).
+ * Output: <phase>-<time>.json in the external files dir, same row shape as nano-probe plus inferenceSource.
+ * The activity keeps the screen on: on-device inference only runs while the app is in the foreground.
+ */
+@OptIn(PublicPreviewAPI::class)
+class ProbeActivity : Activity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var tv: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        tv = TextView(this).apply { textSize = 12f; setPadding(24, 48, 24, 24) }
+        setContentView(ScrollView(this).apply { addView(tv) })
+        val phase = intent.getStringExtra("phase") ?: "status"
+        scope.launch {
+            val out = JSONObject().put("phase", phase).put("startedAt", now()).put("batteryStart", battery())
+                .put("sdk", "firebase-ai 18.2.0 + firebase-ai-ondevice 16.0.0-beta08").put("cloudModel", Ai.CLOUD_MODEL)
+            try {
+                when (phase) {
+                    "status" -> status(out)
+                    "qset" -> qsetPhase(out)
+                    "cloud" -> cloudPhase(out)
+                    else -> out.put("error", "unknown phase")
+                }
+            } catch (t: Throwable) {
+                out.put("fatal", err(t))
+            }
+            out.put("batteryEnd", battery()).put("endedAt", now())
+            val f = File(getExternalFilesDir(null), "$phase-${stamp()}.json")
+            f.writeText(out.toString(2))
+            log("DONE ${f.absolutePath}")
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------- phases ----------
+
+    /** Model status for each on-device option, download if needed, model name, warm-up and one short call. */
+    private suspend fun status(out: JSONObject) {
+        val st = FirebaseAIOnDevice.checkStatus()
+        out.put("firebaseAIOnDeviceStatus", name(st)); log("FirebaseAIOnDevice.checkStatus=${name(st)}")
+        if (st == OnDeviceModelStatus.DOWNLOADABLE || st == OnDeviceModelStatus.DOWNLOADING) {
+            val events = JSONArray(); val d0 = SystemClock.elapsedRealtime()
+            FirebaseAIOnDevice.download().collect { ds ->
+                val e = JSONObject().put("tMs", SystemClock.elapsedRealtime() - d0).put("type", ds.javaClass.simpleName)
+                when (ds) {
+                    is DownloadStatus.DownloadStarted -> e.put("bytes", ds.bytesToDownload)
+                    is DownloadStatus.DownloadInProgress -> e.put("bytes", ds.totalBytesDownloaded)
+                    is DownloadStatus.DownloadFailed -> e.put("err", ds.toString())
+                    else -> {}
+                }
+                if (ds !is DownloadStatus.DownloadInProgress || events.length() % 20 == 0) events.put(e)
+                log("download $e")
+            }
+            out.put("download", events).put("statusAfter", name(FirebaseAIOnDevice.checkStatus()))
+        }
+        val opts = intent.getStringExtra("opt")?.let { listOf(it) } ?: listOf("STABLE", "PREVIEW", "PREVIEW_FAST")
+        val per = JSONObject()
+        for (o in opts) {
+            val m = Ai.model(InferenceMode.ONLY_ON_DEVICE, Ai.option(o), maxOutputTokens = 64)
+            val ext = m.onDeviceExtension
+            val r = JSONObject()
+            r.put("extStatus", runCatching { ext?.checkStatus().toString() }.getOrElse { "ERR ${it.message}" })
+            r.put("modelName", runCatching { ext?.getModelName() }.getOrElse { "ERR ${it.message}" })
+            val w0 = SystemClock.elapsedRealtime()
+            val w = runCatching { ext?.warmUp() }
+            r.put("warmUpMs", SystemClock.elapsedRealtime() - w0).put("warmUpErr", w.exceptionOrNull()?.let { err(it) })
+            r.put("firstCall", timed(m, content { text("Say hello in five words.") }))
+            per.put(o, r); log("opt $o $r")
+        }
+        out.put("options", per)
+    }
+
+    /**
+     * qset: runs a question set over the photos listed in <dir>/<files>, same format as nano-probe.
+     * Set JSON: {"contexts": {rctx: text}, "calls": [{"id", "system" ({CTX} allowed, "" = none), "prompt", "max_tokens"}]}.
+     * One GenerativeModel per (system instruction, max tokens), since config is fixed per instance. ~1s between calls.
+     */
+    private suspend fun qsetPhase(out: JSONObject) {
+        val dir = File(getExternalFilesDir(null), intent.getStringExtra("dir") ?: "bulk")
+        val setName = intent.getStringExtra("set") ?: error("--es set required")
+        val qs = JSONObject(File(dir, setName).readText())
+        val files = File(dir, intent.getStringExtra("files") ?: error("--es files required")).readLines()
+            .map { it.trim() }.filter { it.isNotEmpty() }
+        val labels = JSONArray(File(dir, "labels.json").readText())
+        val rctx = (0 until labels.length()).associate { labels.getJSONObject(it).let { l -> l.getString("file") to l.getString("rctx") } }
+        val ctxs = qs.optJSONObject("contexts") ?: JSONObject()
+        val calls = qs.getJSONArray("calls")
+        val mode = Ai.mode(intent.getStringExtra("mode")); val opt = Ai.option(intent.getStringExtra("opt"))
+        out.put("set", setName).put("filesList", intent.getStringExtra("files")).put("setJson", qs)
+            .put("mode", mode.toString()).put("modelOption", opt.toString())
+        val models = HashMap<Pair<String, Int>, GenerativeModel>()
+        val rows = JSONArray()
+        files.forEachIndexed { i, file ->
+            val bmp = BitmapFactory.decodeFile(File(dir, file).absolutePath)
+            for (c in 0 until calls.length()) {
+                val call = calls.getJSONObject(c)
+                val sys = call.optString("system", "").replace("{CTX}", ctxs.optString(rctx[file] ?: "", "")).trim()
+                val maxTok = call.optInt("max_tokens", 256)
+                val m = models.getOrPut(sys to maxTok) { Ai.model(mode, opt, sys, maxTok) }
+                if (i == 0 && c == 0) out.put("modelName", runCatching { m.onDeviceExtension?.getModelName() }.getOrNull())
+                val r = patient(m, content { image(bmp); text(call.getString("prompt")) })
+                    .put("file", file).put("call", call.getString("id"))
+                rows.put(r)
+                delay(1_000)
+            }
+            if (i % 5 == 0) log("qset $setName ${i + 1}/${files.size} last=${rows.optJSONObject(rows.length() - 1)?.optString("inferenceSource")}")
+        }
+        out.put("rows", rows)
+    }
+
+    /** Cloud sanity check: ONLY_IN_CLOUD text call, and one image call if --es image is given. */
+    private suspend fun cloudPhase(out: JSONObject) {
+        val m = Ai.model(InferenceMode.ONLY_IN_CLOUD)
+        val rows = JSONArray()
+        rows.put(timed(m, content { text("Reply with exactly: OK") }, stream = false).put("kind", "text"))
+        log("cloud text ${rows.optJSONObject(0)}")
+        intent.getStringExtra("image")?.let { name ->
+            val bmp = BitmapFactory.decodeFile(File(File(getExternalFilesDir(null), "bulk"), name).absolutePath)
+            val r = timed(m, content {
+                image(bmp)
+                text("Check this archaeology photo. Answer with only a JSON object: {\"find_present\": true or false, \"main_find\": short string or \"none\", \"scale_visible\": true or false}.")
+            }, stream = false).put("kind", "image").put("file", name)
+            rows.put(r); log("cloud image $r")
+        }
+        out.put("rows", rows)
+    }
+
+    // ---------- helpers ----------
+
+    /** Like timed(), but on BUSY/quota waits 30s and retries (max 40 times), recording the wait. */
+    private suspend fun patient(m: GenerativeModel, c: Content): JSONObject {
+        var waited = 0L; var tries = 0
+        while (true) {
+            val r = timed(m, c)
+            val e = r.optJSONObject("error")
+            val code = e?.optInt("code", -999)
+            val busy = code == 9 || code == 27 || (e?.optString("chain")?.contains("BUSY", ignoreCase = true) == true)
+            if (e != null && busy && tries < 40) {
+                if (tries == 0) log("quota/busy code=$code, waiting")
+                tries++; delay(30_000); waited += 30_000; continue
+            }
+            return r.put("busyRetries", tries).put("busyWaitMs", waited)
+        }
+    }
+
+    /** Streams when [stream] so the first chunk time can be recorded (same timing method as nano-probe). */
+    private suspend fun timed(m: GenerativeModel, c: Content, stream: Boolean = true): JSONObject {
+        val r = JSONObject()
+        val t0 = SystemClock.elapsedRealtime()
+        val sb = StringBuilder()
+        var ttft = -1L
+        var finish: String? = null
+        val sources = LinkedHashSet<String>()
+        try {
+            if (stream) {
+                m.generateContentStream(c).collect { resp ->
+                    if (ttft < 0) ttft = SystemClock.elapsedRealtime() - t0
+                    sources.add(resp.inferenceSource.toString())
+                    resp.candidates.firstOrNull()?.let { cand ->
+                        cand.content.parts.forEach { p -> (p as? com.google.firebase.ai.type.TextPart)?.let { sb.append(it.text) } }
+                        cand.finishReason?.let { finish = it.name }
+                    }
+                }
+            } else {
+                val resp = m.generateContent(c)
+                sources.add(resp.inferenceSource.toString())
+                sb.append(resp.text ?: "")
+                finish = resp.candidates.firstOrNull()?.finishReason?.name
+            }
+        } catch (t: Throwable) {
+            r.put("error", err(t))
+        }
+        val total = SystemClock.elapsedRealtime() - t0
+        if (ttft >= 0) r.put("ttftMs", ttft)
+        r.put("totalMs", total).put("chars", sb.length).put("text", sb.toString()).put("finishReason", finish)
+            .put("inferenceSource", sources.joinToString("+").ifEmpty { null })
+        return r
+    }
+
+    /** Records the exception chain; pulls ML Kit GenAiException.errorCode by reflection (not a direct dependency). */
+    private fun err(t: Throwable): JSONObject {
+        val o = JSONObject().put("class", t.javaClass.name).put("message", t.message?.take(300))
+        val chain = StringBuilder()
+        var c: Throwable? = t
+        while (c != null) {
+            chain.append(c.javaClass.simpleName).append(": ").append(c.message?.take(160)).append(" <- ")
+            if (c.javaClass.name.endsWith("GenAiException")) {
+                runCatching { o.put("code", c.javaClass.getMethod("getErrorCode").invoke(c)) }
+                runCatching { o.put("aiCoreCode", c.javaClass.getMethod("getAiCoreErrorCode").invoke(c)) }
+            }
+            c = c.cause
+        }
+        return o.put("chain", chain.toString().take(900))
+    }
+
+    private fun name(s: OnDeviceModelStatus) = when (s) {
+        OnDeviceModelStatus.AVAILABLE -> "AVAILABLE"; OnDeviceModelStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+        OnDeviceModelStatus.DOWNLOADING -> "DOWNLOADING"; OnDeviceModelStatus.UNAVAILABLE -> "UNAVAILABLE"; else -> s.toString()
+    }
+
+    private fun battery(): JSONObject {
+        val bm = getSystemService(BatteryManager::class.java)
+        return JSONObject().put("level", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)).put("charging", bm.isCharging)
+    }
+
+    private fun now() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date())
+    private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+
+    private suspend fun log(s: String) {
+        Log.i("DIGPROBE", s)
+        withContext(Dispatchers.Main) { tv.append(s.take(400) + "\n") }
+    }
+}

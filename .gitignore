@@ -1,0 +1,22 @@
+# Firebase config (contains the project API key; kept local per project decision)
+google-services.json
+
+# Build outputs and local machine files
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+# Signing material (never commit)
+*.jks
+*.keystore
+keystore.properties
+# Local probe outputs pulled from the device
+probe-results/
