@@ -5,6 +5,7 @@ import com.lrlr.digphotocheck.data.CheckSource
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.GuideType
 import com.lrlr.digphotocheck.data.ShotTypes
+import com.lrlr.digphotocheck.vision.BoardReader
 import com.lrlr.digphotocheck.vision.Gray
 import com.lrlr.digphotocheck.vision.Quality
 import com.lrlr.digphotocheck.vision.ScaleDetector
@@ -51,7 +52,7 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
 
     class Final(val scaleBox: IntArray?, val findBoxes: List<IntArray>)
 
-    suspend fun run(file: File, type: GuideType, shotType: String, onResult: suspend (CheckResult) -> Unit): Final {
+    suspend fun run(file: File, type: GuideType, shotType: String, context: String, onResult: suspend (CheckResult) -> Unit): Final {
         val wantScale = ShotTypes.checksScale(shotType)
         val wantFind = ShotTypes.checksFind(shotType)
         // 1. rule checks on an 800 px copy
@@ -62,6 +63,18 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
             if (q.blurry) "Check focus" else "Focus OK", "Laplacian variance %.0f (guide threshold %.0f)".format(q.lapVar, Quality.BLUR_LAPVAR), CheckSource.RULE))
         onResult(CheckResult("light", "Light", if (q.dark) CheckStatus.WARN else CheckStatus.OK,
             if (q.dark) "Photo looks dark" else "Light OK", "Mean brightness %.0f".format(q.mean), CheckSource.RULE))
+        // ID board (ML Kit, bundled model, offline): only reported when board-like text is read.
+        if (ShotTypes.of(shotType).id != "working" && context.isNotBlank()) runCatching {
+            val b = BoardReader.read(Gray.decodeUpright(file, 1600), context)
+            when (b.verdict) {
+                BoardReader.Verdict.MATCH -> onResult(CheckResult("board", "ID board", CheckStatus.OK, "Board matches",
+                    "Read \"${b.read}\" · context set to $context", CheckSource.RULE, b.ms))
+                BoardReader.Verdict.MISMATCH -> onResult(CheckResult("board", "ID board", CheckStatus.WARN, "Board reads ${b.read}",
+                    "The board reads \"${b.read}\" but the context is set to $context. Check the board or the register line. All text read: ${b.all.joinToString(" | ")}",
+                    CheckSource.RULE, b.ms))
+                BoardReader.Verdict.NOTHING -> {}
+            }
+        }.onFailure { android.util.Log.w("DigCheck", "board OCR failed", it) }
         if (!wantScale && !wantFind) return Final(null, emptyList())
         val sc = ScaleDetector.detect(g.px, g.w, g.h)
         if (wantScale && sc.present) onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))

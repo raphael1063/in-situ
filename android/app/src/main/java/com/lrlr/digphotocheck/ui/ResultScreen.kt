@@ -43,7 +43,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private val ORDER = listOf("scale", "type", "frame", "focus", "light")
+private val ORDER = listOf("board", "scale", "type", "frame", "focus", "light")
 
 /** The one thing to do about a photo, worst problem first (shown above the details). */
 fun nextAction(r: PhotoRecord): String? {
@@ -52,6 +52,7 @@ fun nextAction(r: PhotoRecord): String? {
     fun warn(k: String) = c[k]?.status == CheckStatus.WARN
     return when {
         r.notCheckedOnDevice -> "Not checked on this phone. The photo is saved; look at it yourself before moving on."
+        warn("board") -> "ID board doesn't match the context (${r.context}). Fix the board or the register line, then retake."
         c["frame"]?.text == "Possibly cut off" -> "A find may be cut off. Step back or re-centre and retake."
         warn("scale") -> "Scale not confirmed. Put a scale or ranging rod in view and retake if there isn't one."
         warn("focus") -> "May be blurry. Hold steady, tap to focus and retake."
