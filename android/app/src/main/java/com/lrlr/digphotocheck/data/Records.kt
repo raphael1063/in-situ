@@ -47,6 +47,11 @@ data class PhotoRecord(
     val findBoxes: List<IntArray> = emptyList(), // Nano boxes, [y_min, x_min, y_max, x_max] 0-1000
     val scaleBox: IntArray? = null,              // rule scale box, same convention
     val totalMs: Long = 0,
+    // Photo register fields (field practice: every record shot is logged with context, shot number, shot type, direction).
+    val context: String = "",   // context / trench number typed by the recorder
+    val shot: Int = 0,          // shot number, unique per site
+    val shotType: String = "",  // ShotTypes id
+    val bearing: Int = -1,      // degrees from north the camera faced (or the phone's top for overhead shots); -1 unknown
 ) {
     /** Any warning, unknown result or a check that could not run → a person should look at it. */
     val needsReview: Boolean
@@ -61,6 +66,7 @@ data class PhotoRecord(
         .put("checks", JSONArray(checks.map { it.toJson() }))
         .put("findBoxes", JSONArray(findBoxes.map { JSONArray(it.toList()) }))
         .put("scaleBox", scaleBox?.let { JSONArray(it.toList()) }).put("totalMs", totalMs)
+        .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing)
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -74,7 +80,25 @@ data class PhotoRecord(
                 (0 until ch.length()).map { CheckResult.fromJson(ch.getJSONObject(it)) },
                 (0 until fb.length()).map { box(fb.getJSONArray(it)) },
                 o.optJSONArray("scaleBox")?.let { box(it) }, o.optLong("totalMs"),
+                o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1),
             )
         }
     }
 }
+
+/** Shot types used on excavation photo registers (pre-/mid-/post-excavation context shots, sections, finds in situ). */
+object ShotTypes {
+    data class Shot(val id: String, val label: String, val short: String)
+    val all = listOf(
+        Shot("find", "Find in situ", "Find"),
+        Shot("pre", "Context · pre-ex", "Pre-ex"),
+        Shot("mid", "Context · mid-ex", "Mid-ex"),
+        Shot("post", "Context · post-ex", "Post-ex"),
+        Shot("section", "Section", "Section"),
+        Shot("working", "Working shot", "Working"),
+    )
+    fun of(id: String) = all.firstOrNull { it.id == id } ?: all.first()
+}
+
+/** 8-point compass label for a bearing in degrees, e.g. 47 → "NE". */
+fun compass8(deg: Int): String = if (deg < 0) "—" else listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((deg + 22) % 360) / 45]

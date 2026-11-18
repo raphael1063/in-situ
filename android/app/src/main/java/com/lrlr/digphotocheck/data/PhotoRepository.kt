@@ -23,7 +23,8 @@ import java.util.Locale
  * Photos and their check results, all in app storage (filesDir/photos + filesDir/records.json). Offline.
  * The original JPEG is saved first; checks run afterwards in an app-wide scope, one photo at a time.
  */
-class PhotoRepository(ctx: Context, private val guides: GuideStore) {
+class PhotoRepository(private val ctx: Context, private val guides: GuideStore) {
+    private val prefs = ctx.getSharedPreferences("capture", Context.MODE_PRIVATE)
     private val dir = File(ctx.filesDir, "photos").apply { mkdirs() }
     private val index = File(ctx.filesDir, "records.json")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -38,14 +39,64 @@ class PhotoRepository(ctx: Context, private val guides: GuideStore) {
         _records.value.filter { it.state == RecordState.CHECKING }.forEach { recheck(it.id) }
     }
 
-    fun newPhotoFile(): File = File(dir, "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date()) + ".jpg")
+    /** What the recorder set on the capture screen; kept across app restarts like a paper register's current line. */
+    data class CaptureMeta(val type: String, val site: String, val cloudAllowed: Boolean, val context: String, val shot: Int,
+                           val shotType: String, val bearing: Int)
+
+    var lastContext: String
+        get() = prefs.getString("context", "") ?: ""
+        set(v) = prefs.edit().putString("context", v).apply()
+    var lastShotType: String
+        get() = prefs.getString("shotType", ShotTypes.all.first().id) ?: ShotTypes.all.first().id
+        set(v) = prefs.edit().putString("shotType", v).apply()
+
+    /** Next free shot number for the site (register numbers run per site). */
+    fun nextShot(site: String, all: List<PhotoRecord> = _records.value) = (all.filter { it.site == site }.maxOfOrNull { it.shot } ?: 0) + 1
+
+    /** Shot numbers used more than once on this site (shown as a warning in the register). */
+    fun duplicateShots(site: String, all: List<PhotoRecord>): Set<Int> =
+        all.filter { it.site == site && it.shot > 0 }.groupBy { it.shot }.filterValues { it.size > 1 }.keys
+
+    /** Register file name: SITE-CONTEXT-0001.jpg (unique on disk). */
+    fun newPhotoFile(site: String = "", context: String = "", shot: Int = 0): File {
+        fun code(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9]+"), "").take(12)
+        val base = if (shot > 0) listOf(code(site).ifEmpty { "SITE" }, code(context).ifEmpty { "X" }, "%04d".format(shot)).joinToString("-")
+                   else "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        var f = File(dir, "$base.jpg"); var n = 2
+        while (f.exists()) f = File(dir, "${base}_${n++}.jpg")
+        return f
+    }
     fun file(r: PhotoRecord) = File(dir, r.fileName)
 
     /** Called right after ImageCapture saved [file]: the record exists (and is persisted) before any check runs. */
-    fun onSaved(file: File, type: String, site: String, cloudAllowed: Boolean): String {
-        val r = PhotoRecord(file.nameWithoutExtension, file.name, type, site, System.currentTimeMillis(), cloudAllowed)
+    fun onSaved(file: File, m: CaptureMeta): String {
+        val r = PhotoRecord(file.nameWithoutExtension, file.name, m.type, m.site, System.currentTimeMillis(), m.cloudAllowed,
+            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing)
         scope.launch { update { it + r }; check(r.id) }
         return r.id
+    }
+
+    /** Debug import path (no register fields from the capture screen). */
+    fun onSaved(file: File, type: String, site: String, cloudAllowed: Boolean): String =
+        onSaved(file, CaptureMeta(type, site, cloudAllowed, lastContext, nextShot(site), lastShotType, -1))
+
+    /** Photo register as CSV (one row per photo, register order), written to cache for sharing. */
+    fun exportCsv(site: String, labelOf: (String) -> String): File {
+        val rows = _records.value.filter { it.site == site }.sortedWith(compareBy({ it.shot }, { it.createdAt }))
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
+        val dup = duplicateShots(site, rows)
+        val out = StringBuilder("shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,cloud_allowed,duplicate_shot\n")
+        rows.forEach { r ->
+            val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.needsReview -> "needs review"; else -> "looks good" }
+            val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
+            out.append(listOf(r.shot.toString(), q(r.fileName), q(r.site), q(r.context), q(ShotTypes.of(r.shotType).label), q(labelOf(r.type)),
+                if (r.bearing >= 0) r.bearing.toString() else "", compass8(r.bearing), time.format(Date(r.createdAt)), status, q(warn),
+                r.decision.name.lowercase(Locale.US), r.cloudAllowed.toString(), (r.shot in dup).toString()).joinToString(",")).append('\n')
+        }
+        val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
+        f.writeText(out.toString())
+        return f
     }
 
     fun recheck(id: String) = scope.launch {

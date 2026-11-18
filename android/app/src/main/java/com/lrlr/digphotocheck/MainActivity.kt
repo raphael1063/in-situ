@@ -52,7 +52,11 @@ import com.lrlr.digphotocheck.ui.CaptureScreen
 import com.lrlr.digphotocheck.ui.CenteredBox
 import com.lrlr.digphotocheck.ui.GuideScreen
 import com.lrlr.digphotocheck.ui.ResultScreen
-import com.lrlr.digphotocheck.ui.SessionScreen
+import com.lrlr.digphotocheck.ui.RegisterScreen
+import com.lrlr.digphotocheck.ui.rememberHeading
+import com.lrlr.digphotocheck.data.PhotoRepository
+import android.content.Intent
+import androidx.core.content.FileProvider
 
 /** Field capture flow: Capture (camera + live hints) → Result (checks on the saved photo) · Today (session list) · Guide & settings. */
 class MainActivity : ComponentActivity() {
@@ -76,7 +80,7 @@ private fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
-private enum class Tab(val label: String) { CAPTURE("Capture"), TODAY("Today"), GUIDE("Guide & settings") }
+private enum class Tab(val label: String) { CAPTURE("Camera"), TODAY("Register"), GUIDE("Guide & settings") }
 
 @Composable
 private fun App(app: DigApp) {
@@ -88,6 +92,12 @@ private fun App(app: DigApp) {
     var tab by rememberSaveable { mutableStateOf(Tab.CAPTURE) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var typeId by rememberSaveable { mutableStateOf(guide.types.first().id) }
+    var context by rememberSaveable { mutableStateOf(app.photos.lastContext) }
+    var shotType by rememberSaveable { mutableStateOf(app.photos.lastShotType) }
+    var shotOverride by rememberSaveable { mutableStateOf<Int?>(null) }
+    val shot = shotOverride ?: app.photos.nextShot(guide.site, records)
+    // Kept running at app level so the direction is already settled when the camera tab comes back from a result.
+    val heading by rememberHeading()
     var camGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val askCam = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camGranted = it }
 
@@ -117,7 +127,8 @@ private fun App(app: DigApp) {
     }
     if (openId != null) { CenteredBox { CircularProgressIndicator() }; return } // record is being added
 
-    val today = app.photos.today(records)
+    val siteRecords = records.filter { it.site == guide.site }
+    val lastShot = siteRecords.maxByOrNull { it.createdAt }
     Scaffold(bottomBar = {
         NavigationBar {
             Tab.entries.forEach { t ->
@@ -137,13 +148,28 @@ private fun App(app: DigApp) {
                     }
                 } else CaptureScreen(
                     guide = guide, cloudAllowed = cloud == true, typeId = typeId, onType = { typeId = it },
-                    last = today.firstOrNull(), lastFile = today.firstOrNull()?.let { app.photos.file(it) },
-                    newFile = { app.photos.newPhotoFile() },
-                    onSaved = { f -> openId = app.photos.onSaved(f, typeId, guide.site, cloud == true) },
+                    context = context, shot = shot, shotUsed = { n -> siteRecords.any { it.shot == n } },
+                    onRegisterLine = { c, n -> context = c; app.photos.lastContext = c; shotOverride = n.takeIf { it != app.photos.nextShot(guide.site, records) } },
+                    shotType = shotType, onShotType = { shotType = it; app.photos.lastShotType = it },
+                    last = lastShot, lastFile = lastShot?.let { app.photos.file(it) },
+                    newFile = { app.photos.newPhotoFile(guide.site, context, shot) },
+                    onSaved = { f, bearing ->
+                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing))
+                        shotOverride = null
+                    },
                     onOpen = { openId = it.id },
                     onCloudChip = { tab = Tab.GUIDE },
+                    heading = heading,
                 )
-                Tab.TODAY -> SessionScreen(today, { app.photos.file(it) }, { guide.type(it).label }, { openId = it.id })
+                Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
+                    { guide.type(it).label }, { openId = it.id },
+                    onExport = {
+                        val f = app.photos.exportCsv(guide.site) { guide.type(it).label }
+                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/csv")
+                            .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "Photo register — ${guide.site}")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Export photo register"))
+                    })
                 Tab.GUIDE -> GuideScreen(guide, cloud == true, { app.consent.set(guide.site, it) },
                     onUseGenerated = { id, text, s -> app.guides.updateType(id, text, s, "Edited: cloud-generated text for one type (${Ai.CLOUD_MODEL})") },
                     onReset = { app.guides.resetToSample() })

@@ -5,8 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,67 +15,117 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.Decision
 import com.lrlr.digphotocheck.data.PhotoRecord
 import com.lrlr.digphotocheck.data.RecordState
+import com.lrlr.digphotocheck.data.ShotTypes
+import com.lrlr.digphotocheck.data.compass8
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Photo register for the site, the list field teams already keep on paper or in recording apps: grouped by context,
+ * one line per shot (number, shot type, direction, time, expected find) plus what the checks found. Search by shot
+ * number, duplicate numbers flagged, CSV export.
+ */
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun SessionScreen(today: List<PhotoRecord>, fileOf: (PhotoRecord) -> File, labelOf: (String) -> String, onOpen: (PhotoRecord) -> Unit) {
+fun RegisterScreen(
+    site: String,
+    records: List<PhotoRecord>,
+    duplicates: Set<Int>,
+    fileOf: (PhotoRecord) -> File,
+    labelOf: (String) -> String,
+    onOpen: (PhotoRecord) -> Unit,
+    onExport: () -> Unit,
+) {
     var reviewOnly by rememberSaveable { mutableStateOf(false) }
-    val shown = if (reviewOnly) today.filter { it.needsReview } else today
+    var query by rememberSaveable { mutableStateOf("") }
+    val review = records.count { it.needsReview }
+    val checking = records.count { it.state == RecordState.CHECKING }
+    val shown = records
+        .filter { !reviewOnly || it.needsReview }
+        .filter { query.isBlank() || it.shot.toString().contains(query.trimStart('0').ifEmpty { "0" }) }
+        .sortedWith(compareByDescending<PhotoRecord> { it.shot }.thenByDescending { it.createdAt })
+    val groups = shown.groupBy { it.context }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("Today", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
-        val review = today.count { it.needsReview }; val checking = today.count { it.state == RecordState.CHECKING }
-        Text("${today.size} photos · $review need review" + if (checking > 0) " · $checking checking" else "",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!reviewOnly, { reviewOnly = false }, { Text("All") })
-            FilterChip(reviewOnly, { reviewOnly = true }, { Text("Needs review ($review)") })
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Photo register", style = MaterialTheme.typography.headlineSmall)
+                Text("$site · ${records.size} shots · $review need review" + if (checking > 0) " · $checking checking" else "",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export CSV") }
         }
-        if (shown.isEmpty()) Text(if (reviewOnly) "Nothing needs review." else "No photos yet today.", modifier = Modifier.padding(top = 24.dp))
+        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it.filter(Char::isDigit).take(5) }, singleLine = true, placeholder = { Text("Shot #") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+            FilterChip(!reviewOnly, { reviewOnly = false }, { Text("All") })
+            FilterChip(reviewOnly, { reviewOnly = true }, { Text("Review ($review)") })
+        }
+        if (shown.isEmpty()) Text(when { query.isNotBlank() -> "No shot matches #$query."; reviewOnly -> "Nothing needs review."; else -> "No photos in the register yet." },
+            modifier = Modifier.padding(top = 24.dp))
         LazyColumn {
-            items(shown, key = { it.id }) { r ->
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(r) }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val bmp = rememberPhoto(fileOf(r), 200)
-                    Box(Modifier.size(72.dp).clip(RoundedCornerShape(8.dp))) {
-                        bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val status = when {
-                            r.state == RecordState.CHECKING -> "Checking…"
-                            r.notCheckedOnDevice -> "Not checked on device — saved"
-                            r.needsReview -> "Needs review"
-                            else -> "Looks good"
-                        }
-                        Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))} · ${labelOf(r.type)}", style = MaterialTheme.typography.titleSmall)
-                        Text(status + when (r.decision) { Decision.KEPT -> " · kept"; Decision.RETAKE -> " · retake requested"; else -> "" },
-                            style = MaterialTheme.typography.bodySmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.forEach { StatusChip(it.text, it.status) }
-                        }
+            groups.forEach { (ctx, rows) ->
+                stickyHeader(key = "h-$ctx") {
+                    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Text((if (ctx.isBlank()) "No context" else "Context $ctx") + " · ${rows.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp))
                     }
                 }
-                HorizontalDivider()
+                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shot in duplicates, fileOf(r), labelOf(r.type)) { onOpen(r) }; HorizontalDivider() }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabel: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val bmp = rememberPhoto(file, 200)
+        Box(Modifier.size(72.dp).clip(RoundedCornerShape(8.dp))) {
+            bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val status = when {
+                r.state == RecordState.CHECKING -> "Checking…"
+                r.notCheckedOnDevice -> "Not checked on device — saved"
+                r.needsReview -> "Needs review"
+                else -> "Looks good"
+            }
+            Text((if (r.shot > 0) "#%04d".format(r.shot) else "—") + " · ${ShotTypes.of(r.shotType).label}" +
+                if (r.bearing >= 0) " · ${compass8(r.bearing)} ${r.bearing}°" else "", style = MaterialTheme.typography.titleSmall)
+            Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))} · $findLabel · ${r.fileName}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status + when (r.decision) { Decision.KEPT -> " · kept"; Decision.RETAKE -> " · retake requested"; else -> "" },
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (duplicate) StatusChip("Duplicate shot #", CheckStatus.WARN)
+                r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.forEach { StatusChip(it.text, it.status) }
             }
         }
     }

@@ -62,9 +62,26 @@ import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.PhotoRecord
 import com.lrlr.digphotocheck.data.RecordState
 import com.lrlr.digphotocheck.data.SiteGuide
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
+import com.lrlr.digphotocheck.data.ShotTypes
+import com.lrlr.digphotocheck.data.compass8
 import java.io.File
 import java.util.concurrent.Executors
 
+/**
+ * Laid out like the phone's own camera so field crews feel at home: viewfinder in the middle, shot-type "modes" in a
+ * row above the shutter, shutter centred, last photo bottom-left, find type bottom-right. The top strip is the
+ * photo-register line that will be written with the shot: context, shot number, direction, cloud status.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptureScreen(
@@ -72,12 +89,19 @@ fun CaptureScreen(
     cloudAllowed: Boolean,
     typeId: String,
     onType: (String) -> Unit,
+    context: String,
+    shot: Int,
+    shotUsed: (Int) -> Boolean,
+    onRegisterLine: (context: String, shot: Int) -> Unit,
+    shotType: String,
+    onShotType: (String) -> Unit,
     last: PhotoRecord?,
     lastFile: File?,
     newFile: () -> File,
-    onSaved: (File) -> Unit,
+    onSaved: (File, Int) -> Unit,
     onOpen: (PhotoRecord) -> Unit,
     onCloudChip: () -> Unit,
+    heading: Int,
 ) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -87,6 +111,7 @@ fun CaptureScreen(
     val capture = remember { ImageCapture.Builder().setResolutionSelector(selector).setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var editLine by remember { mutableStateOf(context.isBlank()) }
     val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     val exec = remember { Executors.newSingleThreadExecutor() }
 
@@ -105,63 +130,109 @@ fun CaptureScreen(
         onDispose { runCatching { future.get().unbindAll() } }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(guide.site, style = MaterialTheme.typography.titleMedium)
-                Text("Site guide loaded", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (editLine) RegisterLineDialog(context, shot, shotUsed, onDone = { c, n -> onRegisterLine(c, n); editLine = false },
+        onCancel = if (context.isBlank()) null else ({ editLine = false }))
+
+    val onDark = Color.White
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        // Register line for the next shot (tap to change context or shot number).
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { editLine = true }
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "Context ${context.ifBlank { "not set" }}, shot $shot. Change." }) {
+                Text("#%04d".format(shot) + (if (shotUsed(shot)) " ⚠ used" else "") + " · Ctx ${context.ifBlank { "—" }}",
+                    color = onDark, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(guide.site, color = onDark.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
-            AssistChip(onClick = onCloudChip, label = { Text(if (cloudAllowed) "Cloud: on" else "Cloud: off") },
+            Text(if (heading >= 0) "${compass8(heading)} $heading°" else "No compass", color = onDark, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.semantics { contentDescription = if (heading >= 0) "Facing ${compass8(heading)}, $heading degrees" else "No compass" })
+            AssistChip(onClick = onCloudChip, label = { Text(if (cloudAllowed) "Cloud: on" else "Cloud: off", color = onDark) },
                 modifier = Modifier.semantics { contentDescription = if (cloudAllowed) "Cloud checks on for this site. Change in Settings." else "Cloud checks off for this site. Change in Settings." })
         }
-        TypeDropdown(guide, typeId, onType)
 
-        Box(Modifier.weight(1f, fill = false).align(Alignment.CenterHorizontally).aspectRatio(3f / 4f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
-            AndroidView({ previewView }, Modifier.matchParentSize())
-            SafeFrameOverlay()
-            Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (hints.ready) {
-                    if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
-                    if (hints.dark) StatusChip("Photo looks dark", CheckStatus.WARN)
-                    if (hints.scaleFound) StatusChip("Scale found", CheckStatus.OK)
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.aspectRatio(3f / 4f, matchHeightConstraintsFirst = true)) {
+                AndroidView({ previewView }, Modifier.matchParentSize())
+                SafeFrameOverlay()
+                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hints.ready) {
+                        if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
+                        if (hints.dark) StatusChip("Photo looks dark", CheckStatus.WARN)
+                        if (hints.scaleFound) StatusChip("Scale found", CheckStatus.OK)
+                    }
                 }
+                Text("Keep finds inside the dashed frame", color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).background(Color(0x66000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+                error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp)) }
             }
-            Text("Keep finds inside the dashed frame", color = Color.White, style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).background(Color(0x66000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
-            error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp)) }
         }
 
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // Shot types as camera "modes".
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            ShotTypes.all.forEach { t ->
+                val sel = t.id == shotType
+                Text(t.short.uppercase(), color = if (sel) Color(0xFFFFD54F) else onDark.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
+                    modifier = Modifier.clickable(role = Role.Tab) { onShotType(t.id) }.padding(vertical = 4.dp)
+                        .semantics { contentDescription = t.label + if (sel) ", selected" else "" })
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { LastThumb(last, lastFile, onOpen) }
             Surface(
-                shape = CircleShape, color = Color.White, border = BorderStroke(5.dp, MaterialTheme.colorScheme.primary),
+                shape = CircleShape, color = Color.White, border = BorderStroke(4.dp, Color(0xFF9E9E9E)),
                 modifier = Modifier.size(76.dp).semantics { contentDescription = "Take photo" }.clickable(enabled = !busy, role = Role.Button) {
                     busy = true
+                    val bearing = heading
                     val f = newFile()
                     capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(ctx),
                         object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(output: ImageCapture.OutputFileResults) { busy = false; onSaved(f) }
+                            override fun onImageSaved(output: ImageCapture.OutputFileResults) { busy = false; onSaved(f, bearing) }
                             override fun onError(e: ImageCaptureException) { busy = false; error = "Photo not saved: ${e.message}" }
                         })
                 },
             ) {}
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { FindTypeButton(guide, typeId, onType) }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Context and shot number for the next photo, like the current line of a paper photo register. */
 @Composable
-private fun TypeDropdown(guide: SiteGuide, typeId: String, onType: (String) -> Unit) {
+private fun RegisterLineDialog(context: String, shot: Int, shotUsed: (Int) -> Boolean, onDone: (String, Int) -> Unit, onCancel: (() -> Unit)?) {
+    var c by remember { mutableStateOf(context) }
+    var n by remember { mutableStateOf(shot.toString()) }
+    val num = n.toIntOrNull()
+    AlertDialog(
+        onDismissRequest = { onCancel?.invoke() },
+        title = { Text("Photo register") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(c, { c = it }, label = { Text("Context / trench") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(n, { n = it.filter(Char::isDigit).take(5) }, label = { Text("Next shot number") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                    supportingText = { if (num != null && shotUsed(num)) Text("Shot $num is already in the register for this site.") })
+            }
+        },
+        confirmButton = { Button({ onDone(c.trim(), num ?: shot) }, enabled = c.isNotBlank() && (num ?: 0) > 0) { Text("Set") } },
+        dismissButton = { if (onCancel != null) TextButton(onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun FindTypeButton(guide: SiteGuide, typeId: String, onType: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
-        OutlinedTextField(
-            value = guide.type(typeId).label, onValueChange = {}, readOnly = true, singleLine = true,
-            label = { Text("Context sheet: record type") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-        )
-        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+    Box {
+        Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { open = true }.padding(6.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Expected find: ${guide.type(typeId).label}. Change." },
+            horizontalAlignment = Alignment.End) {
+            Text("Expected find", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+            Text(guide.type(typeId).label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+        DropdownMenu(open, { open = false }) {
             guide.types.forEach { t -> DropdownMenuItem(text = { Text(t.label) }, onClick = { onType(t.id); open = false }) }
         }
     }
@@ -182,6 +253,6 @@ private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Uni
             bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
         }
         Spacer(Modifier.size(8.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
     }
 }
