@@ -178,6 +178,7 @@ fun CaptureScreen(
             // Fit the 4:3 frame inside the available area (whichever side limits it) and never draw outside it.
             Box(Modifier.aspectRatio(if (landscape) 4f / 3f else 3f / 4f).clipToBounds()) {
                 AndroidView({ previewView }, Modifier.matchParentSize())
+                WarningBanner(last, onOpen, Modifier.align(Alignment.BottomCenter))
                 val findShot = ShotTypes.checksFind(shotType)
                 if (findShot) SafeFrameOverlay()
                 Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -289,9 +290,10 @@ private fun FindTypeButton(guide: SiteGuide, typeId: String, onType: (String) ->
 private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Unit) {
     if (r == null || file == null) return
     val bmp = rememberPhoto(file, 160)
+    val warnings = r.checks.count { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
     val label = when {
         r.state == RecordState.CHECKING -> "Checking…"
-        r.needsReview -> "Needs review"
+        r.needsReview -> if (warnings == 1) "1 warning" else "$warnings warnings"
         else -> "Looks good"
     }
     Row(Modifier.clickable(role = Role.Button) { onOpen(r) }.semantics(mergeDescendants = true) { contentDescription = "Last photo, $label. Open results." },
@@ -300,6 +302,29 @@ private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Uni
             bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
         }
         Spacer(Modifier.size(8.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (r.needsReview) Field.Orange else Color.White)
+    }
+}
+
+/**
+ * Checks run in the background while the photographer keeps shooting; when the last photo's checks finish with a
+ * warning, a strip shows over the viewfinder for a few seconds so it can be retaken while the scene is still there.
+ */
+@Composable
+private fun WarningBanner(r: PhotoRecord?, onOpen: (PhotoRecord) -> Unit, modifier: Modifier) {
+    var shown by androidx.compose.runtime.remember { mutableStateOf<PhotoRecord?>(null) }
+    androidx.compose.runtime.LaunchedEffect(r?.id, r?.state) {
+        if (r != null && r.needsReview && System.currentTimeMillis() - r.createdAt < 120_000) { shown = r; kotlinx.coroutines.delay(7_000); shown = null }
+    }
+    val s = shown ?: return
+    val first = s.checks.firstOrNull { it.status == CheckStatus.WARN } ?: s.checks.firstOrNull { it.status == CheckStatus.UNKNOWN }
+    androidx.compose.material3.Surface(color = Field.Graphite.copy(alpha = 0.92f), contentColor = Color.White, shape = RoundedCornerShape(4.dp),
+        modifier = modifier.padding(10.dp).fillMaxWidth().clickable(role = Role.Button) { onOpen(s) }) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(Field.Orange))
+            Spacer(Modifier.size(10.dp))
+            Text("#${s.shotLabel.removePrefix("#")} · ${first?.text ?: "Needs review"}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Text("Open", style = MaterialTheme.typography.labelLarge, color = Field.Orange)
+        }
     }
 }

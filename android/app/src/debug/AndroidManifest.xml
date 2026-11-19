@@ -11,5 +11,6 @@
         <!-- Debug only: write the site guide with the cloud model from the D2 reference photos (see DebugGuideActivity.kt) -->
         <activity android:name="com.lrlr.digphotocheck.DebugGuideActivity" android:exported="true"
             android:screenOrientation="portrait" />
+        <receiver android:name="com.lrlr.digphotocheck.DebugLineReceiver" android:exported="true" />
     </application>
 </manifest>

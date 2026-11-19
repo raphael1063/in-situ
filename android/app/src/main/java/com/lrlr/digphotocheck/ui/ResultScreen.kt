@@ -50,7 +50,8 @@ private val ORDER = listOf("board", "scale", "north", "type", "frame", "focus", 
 /** The one thing to do about a photo, worst problem first (shown above the details). */
 fun nextAction(r: PhotoRecord): String? {
     if (r.state == RecordState.CHECKING) return null
-    val c = r.checks.associateBy { it.key }
+    // Only checks nobody has answered yet ("Check is wrong" / "Right" on the result screen).
+    val c = r.openIssues.associateBy { it.key }
     fun warn(k: String) = c[k]?.status == CheckStatus.WARN
     return when {
         r.notCheckedOnDevice -> "Not checked on this phone. The photo is saved; look at it yourself before moving on."
@@ -70,12 +71,17 @@ fun nextAction(r: PhotoRecord): String? {
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onEditLine: (String, String, Int?) -> Unit,
-                 onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit) {
+fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onEditLine: (LineEdit) -> Unit,
+                 onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit,
+                 onVoid: (reason: String, deleteImage: Boolean) -> Unit = { _, _ -> }, onUnvoid: () -> Unit = {},
+                 onAnswer: (key: String, verdict: String?) -> Unit = { _, _ -> }) {
     val bmp = rememberPhoto(file, 1200)
     var details by rememberSaveable(r.id) { mutableStateOf(false) }
     var edit by rememberSaveable(r.id) { mutableStateOf(false) }
-    if (edit) LineEditDialog(r, onDone = { c, p, b -> onEditLine(c, p, b); edit = false }, onCancel = { edit = false })
+    var editContext by rememberSaveable(r.id) { mutableStateOf<String?>(null) }
+    if (edit) LineEditDialog(r, editContext, onDone = { e -> onEditLine(e); edit = false; editContext = null }, onCancel = { edit = false; editContext = null })
+    var voiding by rememberSaveable(r.id) { mutableStateOf(false) }
+    if (voiding) VoidDialog(r, onDone = { reason, del -> onVoid(reason, del); voiding = false }, onCancel = { voiding = false })
     val action = nextAction(r)
     // Wide windows (landscape, unfolded foldables, tablets): photo on the left, findings and actions on the right.
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
@@ -114,11 +120,29 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             r.photographer.takeIf { it.isNotBlank() }?.let { "by $it" },
             r.caption.takeIf { it.isNotBlank() }).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall)
-        TextButton({ edit = true }) { Text("Edit register line (caption, photographer, direction)") }
+        TextButton({ edit = true }) { Text("Edit register line (context, shot no., type, caption, direction)") }
         if (!wide) photo(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally))
         val checks = r.checks.sortedBy { ORDER.indexOf(it.key) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            checks.forEach { c -> StatusChip(c.text, c.status) }
+            checks.filter { it.status != CheckStatus.WARN && it.status != CheckStatus.UNKNOWN }.forEach { c -> StatusChip(c.text, c.status) }
+        }
+        // Each warning can be answered: the person's verdict is stored next to the machine result, never instead of it.
+        checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.forEach { c ->
+            val h = r.human[c.key]
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusChip(c.text, if (h == null) c.status else CheckStatus.OK)
+                if (h == null) {
+                    TextButton({ onAnswer(c.key, "wrong") }) { Text("Check is wrong") }
+                    TextButton({ onAnswer(c.key, "right") }) { Text("Right") }
+                } else {
+                    Text(if (h == "wrong") "You: check was wrong" else "You: confirmed", style = MaterialTheme.typography.labelMedium)
+                    TextButton({ onAnswer(c.key, null) }) { Text("Undo") }
+                }
+            }
+            if (c.key == "board" && c.text.startsWith("Board reads") && h == null) {
+                val read = c.text.removePrefix("Board reads ").trim()
+                TextButton({ editContext = read; edit = true }) { Text("Board is right: set context from \"$read\"…") }
+            }
         }
         TextButton({ details = !details }) { Text(if (details) "Hide details" else "Details: where each check ran, timings") }
         if (details) {
@@ -136,7 +160,13 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
         }
         Text("Checks are guidance only. The photo is already saved and is never deleted here.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (r.decision != Decision.NONE) Text(if (r.decision == Decision.KEPT) "Marked reviewed" else "Retake taken (this original is kept)", style = MaterialTheme.typography.labelMedium)
+        if (r.decision != Decision.NONE) Text(when (r.decision) {
+            Decision.KEPT -> "Marked reviewed"
+            Decision.VOID -> "Void" + (if (r.voidReason.isNotBlank()) ": ${r.voidReason}" else "") + (if (r.imageDeleted) " · image deleted, register line kept" else " · kept in the register")
+            else -> "Retake taken (this original is kept)"
+        }, style = MaterialTheme.typography.labelMedium)
+        if (r.decision == Decision.VOID) TextButton(onUnvoid) { Text("Undo void") }
+        else TextButton({ voiding = true }) { Text("Void shot…") }
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onRetake, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(3.dp)) { Text("Retake") }
@@ -146,8 +176,38 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
     }
 }
 
+/** Void keeps the number and the register line (field registers never reuse or silently drop a number). */
 @Composable
-private fun LineEditDialog(r: PhotoRecord, onDone: (String, String, Int?) -> Unit, onCancel: () -> Unit) {
+private fun VoidDialog(r: PhotoRecord, onDone: (String, Boolean) -> Unit, onCancel: () -> Unit) {
+    var reason by rememberSaveable { mutableStateOf("") }
+    var del by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Void shot ${r.shotLabel}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("The shot number and its register line stay, marked void, so the numbering has no unexplained gap.",
+                    style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.material3.OutlinedTextField(reason, { reason = it }, label = { Text("Reason (optional), e.g. finger over lens") }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(del, { del = it })
+                    Text("Also delete the image file from this phone", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = { TextButton({ onDone(reason, del) }) { Text("Void") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
+}
+
+data class LineEdit(val caption: String, val photographer: String, val bearing: Int?, val context: String, val shot: Int?, val shotType: String)
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LineEditDialog(r: PhotoRecord, contextSuggestion: String?, onDone: (LineEdit) -> Unit, onCancel: () -> Unit) {
+    var ctx by rememberSaveable { mutableStateOf(contextSuggestion ?: r.context) }
+    var shotNo by rememberSaveable { mutableStateOf(if (r.shot > 0) r.shot.toString() else "") }
+    var type by rememberSaveable { mutableStateOf(r.shotType) }
     var caption by rememberSaveable { mutableStateOf(r.caption) }
     var who by rememberSaveable { mutableStateOf(r.photographer) }
     var deg by rememberSaveable { mutableStateOf(if (r.bearing >= 0) r.bearing.toString() else "") }
@@ -156,7 +216,13 @@ private fun LineEditDialog(r: PhotoRecord, onDone: (String, String, Int?) -> Uni
         onDismissRequest = onCancel,
         title = { Text("Register line ${r.shotLabel}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(ctx, { ctx = it }, label = { Text("Context") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text(if (contextSuggestion != null) "Taken from the board; edit if the recognizer misread it. Checks run again." else "Changing it runs the checks again.") })
+                androidx.compose.material3.OutlinedTextField(shotNo, { shotNo = it.filter(Char::isDigit).take(5) }, label = { Text("Shot number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ShotTypes.all.forEach { t -> androidx.compose.material3.FilterChip(type == t.id, { type = t.id }, { Text(t.short) }) }
+                }
                 androidx.compose.material3.OutlinedTextField(caption, { caption = it }, label = { Text("Caption / description") }, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(who, { who = it }, label = { Text("Photographer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(deg, { deg = it.filter(Char::isDigit).take(3) }, singleLine = true,
@@ -164,7 +230,7 @@ private fun LineEditDialog(r: PhotoRecord, onDone: (String, String, Int?) -> Uni
                     supportingText = { Text(if (deg.isNotEmpty() && b == null) "0 to 359" else if (r.bearingEdited) "Entered by hand" else "From the phone sensor (magnetic north). Correct it if needed.") })
             }
         },
-        confirmButton = { Button({ onDone(caption, who, b) }, enabled = deg.isEmpty() || b != null) { Text("Save") } },
+        confirmButton = { Button({ onDone(LineEdit(caption, who, b, ctx, shotNo.toIntOrNull(), type)) }, enabled = deg.isEmpty() || b != null) { Text("Save") } },
         dismissButton = { TextButton(onCancel) { Text("Cancel") } },
     )
 }

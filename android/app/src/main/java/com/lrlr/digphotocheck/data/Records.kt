@@ -33,7 +33,8 @@ data class CheckResult(
 
 enum class RecordState { CHECKING, DONE }
 /** What the person did after the checks. KEPT is shown as "Reviewed"; RETAKE keeps the original and links the new shot. */
-enum class Decision { NONE, KEPT, RETAKE }
+/** VOID: a shot struck from the register (wrong shutter, finger over the lens); its number and line stay, never reused. */
+enum class Decision { NONE, KEPT, RETAKE, VOID }
 
 data class PhotoRecord(
     val id: String,
@@ -65,6 +66,10 @@ data class PhotoRecord(
     val bearingEdited: Boolean = false, // bearing typed by a person rather than taken from the phone sensor
     val bearingTrue: Boolean = false,     // true north (site declination applied) vs magnetic north
     val bearingReliable: Boolean = true,  // magnetometer was calibrated (accuracy MEDIUM/HIGH) at the shutter
+    val voidReason: String = "",          // why the shot was voided (optional)
+    val imageDeleted: Boolean = false,    // image file removed after voiding; the register line stays
+    /** Person's verdict per check key: "wrong" (the check was wrong) or "right" (confirmed). The machine result is kept. */
+    val human: Map<String, String> = emptyMap(),
 ) {
     val bearingLabel: String get() = if (bearing < 0) "—" else "${compass8(bearing)} %03d°%s".format(bearing, if (bearingTrue) "T" else "M") +
         if (!bearingReliable && !bearingEdited) "?" else ""
@@ -74,7 +79,10 @@ data class PhotoRecord(
         get() = state == RecordState.DONE && decision == Decision.NONE && hasIssues
 
     /** Any warning or unknown result, whether or not a person has dealt with it yet. */
-    val hasIssues: Boolean get() = checks.any { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
+    val hasIssues: Boolean get() = openIssues.isNotEmpty()
+
+    /** Warnings and unknowns a person has not answered yet. */
+    val openIssues: List<CheckResult> get() = checks.filter { (it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN) && it.key !in human }
 
     val notCheckedOnDevice: Boolean get() = checks.any { it.source == CheckSource.NONE && it.status == CheckStatus.UNKNOWN }
 
@@ -89,6 +97,8 @@ data class PhotoRecord(
         .put("origin", origin).put("originalName", originalName).put("camera", camera).put("imageSize", imageSize)
         .put("caption", caption).put("photographer", photographer).put("bearingEdited", bearingEdited)
         .put("bearingTrue", bearingTrue).put("bearingReliable", bearingReliable)
+        .put("voidReason", voidReason).put("imageDeleted", imageDeleted)
+        .put("human", JSONObject(human as Map<*, *>))
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -106,6 +116,8 @@ data class PhotoRecord(
                 o.optString("origin", "phone"), o.optString("originalName"), o.optString("camera"), o.optString("imageSize"),
                 o.optString("caption"), o.optString("photographer"), o.optBoolean("bearingEdited"),
                 o.optBoolean("bearingTrue"), o.optBoolean("bearingReliable", true),
+                o.optString("voidReason"), o.optBoolean("imageDeleted"),
+                o.optJSONObject("human")?.let { h -> h.keys().asSequence().associateWith { h.getString(it) } } ?: emptyMap(),
             )
         }
     }

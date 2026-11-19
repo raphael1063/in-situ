@@ -45,7 +45,9 @@ object ScaleDetector {
     }
 
     /** [box] = [y_min, x_min, y_max, x_max] normalized 0-1000 (same convention as the Nano boxes). */
-    data class Result(val present: Boolean, val box: IntArray?, val n: Int, val kinds: Set<String>, val ms: Long, val tiltedN: Int = 0)
+    data class Result(val present: Boolean, val box: IntArray?, val n: Int, val kinds: Set<String>, val ms: Long, val tiltedN: Int = 0,
+                      /** Every hit (kind, box on the 0-1000 grid), for the colour check. */
+                      val hits: List<Pair<String, IntArray>> = emptyList())
 
     private class Chain(val s: Int, val e: Int, val tr: DoubleArray?, val kind: String)
     private class Group(var l0: Int, var l1: Int, var s: Int, var e: Int, val k: String, var n: Int, var tr: DoubleArray?)
@@ -85,7 +87,8 @@ object ScaleDetector {
             val (_, b) = found.maxBy { max(it.second[2] - it.second[0], it.second[3] - it.second[1]) }
             box = intArrayOf((1000 * b[1] / h).toInt(), (1000 * b[0] / w).toInt(), (1000 * b[3] / h).toInt(), (1000 * b[2] / w).toInt())
         }
-        return Result(found.isNotEmpty(), box, found.size, found.map { it.first }.toSet(), (System.nanoTime() - t0) / 1_000_000, tiltedFound)
+        val hits = found.map { (k, b) -> k to intArrayOf((1000 * b[1] / h).toInt(), (1000 * b[0] / w).toInt(), (1000 * b[3] / h).toInt(), (1000 * b[2] / w).toInt()) }
+        return Result(found.isNotEmpty(), box, found.size, found.map { it.first }.toSet(), (System.nanoTime() - t0) / 1_000_000, tiltedFound, hits)
     }
 
     /** cv2.remap(INTER_LINEAR) on a float image: coordinates quantized to 1/32 px (INTER_TAB_SIZE), border constant 0. */

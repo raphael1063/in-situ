@@ -62,6 +62,7 @@ class ProbeActivity : Activity() {
                     "status" -> status(out)
                     "qset" -> qsetPhase(out)
                     "cloud" -> cloudPhase(out)
+                    "ocr" -> ocrPhase(out)
                     else -> out.put("error", "unknown phase")
                 }
             } catch (t: Throwable) {
@@ -153,6 +154,91 @@ class ProbeActivity : Activity() {
                 delay(1_000)
             }
             if (i % 5 == 0) log("qset $setName ${i + 1}/${files.size} last=${rows.optJSONObject(rows.length() - 1)?.optString("inferenceSource")}")
+        }
+        out.put("rows", rows)
+    }
+
+    /**
+     * ocr: board-reading variants over <dir>/<files> (no model calls, runs on any device).
+     *   am start -S -n com.lrlr.digphotocheck/.ProbeActivity --es phase ocr --es dir archive --es files <list.txt>
+     * Variants: r1600 (current), r3200, tiles (2x2 overlapping tiles of a 3200 px copy, each OCR'd on its own).
+     */
+    private suspend fun ocrPhase(out: JSONObject) {
+        val dir = File(getExternalFilesDir(null), intent.getStringExtra("dir") ?: "archive")
+        val files = File(dir, intent.getStringExtra("files") ?: error("--es files required")).readLines().map { it.trim() }.filter { it.isNotEmpty() }
+        val rec = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+        suspend fun ocr(b: android.graphics.Bitmap): List<String> = kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(b, 0))
+                .addOnSuccessListener { t -> c.resumeWith(Result.success(t.textBlocks.flatMap { it.lines }.map { it.text })) }
+                .addOnFailureListener { c.resumeWith(Result.success(emptyList())) }
+        }
+        suspend fun ocrLines(b: android.graphics.Bitmap): List<com.google.mlkit.vision.text.Text.Line> = kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(b, 0))
+                .addOnSuccessListener { t -> c.resumeWith(Result.success(t.textBlocks.flatMap { it.lines })) }
+                .addOnFailureListener { c.resumeWith(Result.success(emptyList())) }
+        }
+        val rows = JSONArray()
+        files.forEachIndexed { i, f ->
+            val file = File(dir, f)
+            val row = JSONObject().put("file", f)
+            for ((name, run) in listOf<Pair<String, suspend () -> List<String>>>(
+                "r1600" to { ocr(com.lrlr.digphotocheck.vision.Gray.decodeUpright(file, 1600)) },
+                "r3200" to { ocr(com.lrlr.digphotocheck.vision.Gray.decodeUpright(file, 3200)) },
+                "tiles" to {
+                    val b = com.lrlr.digphotocheck.vision.Gray.decodeUpright(file, 3200)
+                    val tw = (b.width * 0.6).toInt(); val th = (b.height * 0.6).toInt()
+                    val lines = mutableListOf<String>()
+                    for (x in listOf(0, b.width - tw)) for (y in listOf(0, b.height - th))
+                        lines += ocr(android.graphics.Bitmap.createBitmap(b, x, y, tw, th))
+                    lines
+                },
+                "tiles3" to {
+                    // 3x3 overlapping tiles; small photos are first scaled up so a tile is >= 1000 px.
+                    var b = com.lrlr.digphotocheck.vision.Gray.decodeUpright(file, 3200)
+                    if (maxOf(b.width, b.height) < 2400) { val k = 2400f / maxOf(b.width, b.height); b = android.graphics.Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true) }
+                    val tw = (b.width * 0.42).toInt(); val th = (b.height * 0.42).toInt()
+                    val lines = mutableListOf<String>()
+                    for (x in listOf(0, (b.width - tw) / 2, b.width - tw)) for (y in listOf(0, (b.height - th) / 2, b.height - th))
+                        lines += ocr(android.graphics.Bitmap.createBitmap(b, x, y, tw, th))
+                    lines
+                },
+                "zoom" to {
+                    // Two passes: 2x2 tiles find where text is, then each text cluster is cut from the 3200 px copy,
+                    // scaled so the crop's long side is 1200 px, and read again.
+                    val b = com.lrlr.digphotocheck.vision.Gray.decodeUpright(file, 3200)
+                    val tw = (b.width * 0.6).toInt(); val th = (b.height * 0.6).toInt()
+                    val boxes = mutableListOf<android.graphics.Rect>(); val lines = mutableListOf<String>()
+                    for (x in listOf(0, b.width - tw)) for (y in listOf(0, b.height - th)) {
+                        val t = ocrLines(android.graphics.Bitmap.createBitmap(b, x, y, tw, th))
+                        t.forEach { l -> lines += l.text; l.boundingBox?.let { r -> r.offset(x, y); boxes += r } }
+                    }
+                    // Merge nearby boxes into clusters.
+                    val clusters = mutableListOf<android.graphics.Rect>()
+                    boxes.sortedByDescending { it.height() }.forEach { r ->
+                        val pad = r.height() * 3
+                        val c = clusters.firstOrNull { android.graphics.Rect(it).apply { inset(-pad, -pad) }.intersect(r) }
+                        if (c != null) c.union(r) else clusters += android.graphics.Rect(r)
+                    }
+                    clusters.take(4).forEach { c ->
+                        val pad = maxOf(c.width(), c.height()) / 4
+                        val r = android.graphics.Rect(c).apply { inset(-pad, -pad) }
+                        r.intersect(0, 0, b.width, b.height)
+                        if (r.width() > 8 && r.height() > 8) {
+                            var crop = android.graphics.Bitmap.createBitmap(b, r.left, r.top, r.width(), r.height())
+                            val k = 1200f / maxOf(crop.width, crop.height)
+                            if (k > 1f) crop = android.graphics.Bitmap.createScaledBitmap(crop, (crop.width * k).toInt(), (crop.height * k).toInt(), true)
+                            lines += ocr(crop)
+                        }
+                    }
+                    lines
+                },
+            )) {
+                val t0 = SystemClock.elapsedRealtime()
+                val lines = runCatching { run() }.getOrElse { listOf("ERR ${it.message}") }
+                row.put(name, JSONObject().put("lines", JSONArray(lines)).put("ms", SystemClock.elapsedRealtime() - t0))
+            }
+            rows.put(row)
+            if (i % 10 == 0) log("ocr ${i + 1}/${files.size}")
         }
         out.put("rows", rows)
     }

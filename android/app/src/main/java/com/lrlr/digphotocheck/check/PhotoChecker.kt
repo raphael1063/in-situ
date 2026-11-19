@@ -10,6 +10,7 @@ import com.lrlr.digphotocheck.data.ShotTypes
 import com.lrlr.digphotocheck.vision.BoardReader
 import com.lrlr.digphotocheck.vision.Gray
 import com.lrlr.digphotocheck.vision.Quality
+import com.lrlr.digphotocheck.vision.ScaleColour
 import com.lrlr.digphotocheck.vision.ScaleDetector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,8 +27,11 @@ object Prompts {
     const val BOXES = "Detect every archaeological find (artifact or human bone) in this photo. Answer only with JSON: " +
         "[{\"box_2d\": [y_min, x_min, y_max, x_max], \"label\": string}] with coordinates normalized to 0-1000, or [] if there is none."
     /** North arrow (not from the D2 measurements; blind question, no site context). */
-    const val NORTH = "Is a north arrow visible in this archaeology photo? A north arrow is a marker or board shaped like an arrow, " +
-        "often with the letter N, placed on the ground to show north. Answer with only a JSON object: {\"north_arrow_visible\": true or false}."
+    /** Variant N1 of the north experiment (accuracy/README): names the forms field arrows take. */
+    const val NORTH = "Look for a north arrow in this archaeology photo. Field north arrows come in several forms: a small flat plate or bar " +
+        "with a pointed arrowhead at one end (often painted in black-and-white blocks like a scale, sometimes with the letter N), " +
+        "a separate arrow-shaped marker, an arrow drawn or printed on the ID board, or a compass. A straight ruler or ranging pole " +
+        "with no arrowhead is not a north arrow. Answer with only a JSON object: {\"north_arrow_visible\": true or false}."
     const val MAX_TOKENS = 256
 
     fun typeSystem(t: GuideType) = "${t.context}\n\n$STRICT"
@@ -78,13 +82,16 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
 
         // ID board (ML Kit, bundled model, offline). A mismatch is always reported; "not read" only when the project requires a board.
         if (rule.board != Need.OFF && context.isNotBlank()) runCatching {
-            val b = BoardReader.read(Gray.decodeUpright(file, 1600), context)
+            val b = BoardReader.read(Gray.decodeUpright(file, 3200), context)
             when (b.verdict) {
                 BoardReader.Verdict.MATCH -> onResult(CheckResult("board", "ID board", CheckStatus.OK, "Board matches",
                     "Read \"${b.read}\" · context set to $context", CheckSource.RULE, b.ms))
                 BoardReader.Verdict.MISMATCH -> onResult(CheckResult("board", "ID board", CheckStatus.WARN, "Board reads ${b.read}",
                     "The board reads \"${b.read}\" but the context is set to $context. Check the board or the register line. All text read: ${b.all.joinToString(" | ")}",
                     CheckSource.RULE, b.ms))
+                // Text read but the context number not found: usually the recognizer missed it, so no warning.
+                BoardReader.Verdict.NOT_SEEN -> onResult(CheckResult("board", "ID board", CheckStatus.OK, "Board read",
+                    "Text was read but $context was not found on it; check by eye if needed. All text read: ${b.all.joinToString(" | ")}", CheckSource.RULE, b.ms))
                 BoardReader.Verdict.NOTHING -> if (rule.board == Need.REQUIRED) onResult(CheckResult("board", "ID board", CheckStatus.WARN,
                     "ID board not read", "This project needs an ID board (site code and context $context) in ${ShotTypes.of(shotType).label} shots. " +
                         "None could be read; it may be missing, too small or at an angle.", CheckSource.RULE, b.ms))
@@ -92,7 +99,7 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
         }.onFailure { android.util.Log.w("DigCheck", "board OCR failed", it) }
 
         val needNano = wantFind || rule.scale == Need.REQUIRED || rule.north != Need.OFF
-        val sc = if (rule.scale != Need.OFF || wantFind) ScaleDetector.detect(g.px, g.w, g.h) else null
+        val sc = if (rule.scale != Need.OFF || wantFind) ScaleColour.detect(Gray.decodeUpright(file, 1600)) else null
         if (sc != null && sc.present && rule.scale != Need.OFF)
             onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))
         val askScale = rule.scale == Need.REQUIRED && sc?.present != true
@@ -109,7 +116,7 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
             onResult(typeResult(Hybrid.ask(img, Prompts.CHECK, Prompts.typeSystem(type), Prompts.MAX_TOKENS, cloudAllowed), type))
         }
         if (askScale) onResult(scaleResult(Hybrid.ask(img, Prompts.CHECK, "", Prompts.MAX_TOKENS, cloudAllowed)))
-        if (rule.north != Need.OFF) northResult(Hybrid.ask(img, Prompts.NORTH, "", Prompts.MAX_TOKENS, cloudAllowed), rule.north)?.let { onResult(it) }
+        if (rule.north != Need.OFF) northResult(askNorth(file, img, retryOnTiles = rule.north == Need.REQUIRED), rule.north)?.let { onResult(it) }
         if (!wantFind) return Final(sc?.box, emptyList())
 
         val q3 = Hybrid.ask(img, Prompts.BOXES, "", Prompts.MAX_TOKENS, cloudAllowed)
@@ -125,7 +132,29 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
         return Final(sc?.box, boxes.orEmpty())
     }
 
-    /** Not measured on a labelled set yet (unlike the find/scale/framing questions). Optional arrows are only reported when seen. */
+    /**
+     * North arrows are small in wide record shots, so a "no" on the whole photo is asked again on four overlapping
+     * quarters (60% of each side, ~1024 px each), stopping at the first "yes". Measured on 245 archive photos
+     * (accuracy/README): arrows found 27 → 57 of 126, false alarms 0 → 4 of 75.
+     */
+    private suspend fun askNorth(file: File, whole: android.graphics.Bitmap, retryOnTiles: Boolean): Hybrid.Outcome {
+        val first = Hybrid.ask(whole, Prompts.NORTH, "", Prompts.MAX_TOKENS, cloudAllowed)
+        // Only a required arrow is worth up to four more model calls; an optional one is just not reported.
+        if (!retryOnTiles || first !is Hybrid.Outcome.Answer || parseObject(first.text)?.opt("north_arrow_visible") != false) return first
+        val big = Gray.decodeUpright(file, 1707)
+        val tw = (big.width * 0.6).toInt(); val th = (big.height * 0.6).toInt()
+        var ms = first.ms
+        for ((x, y) in listOf(0 to 0, big.width - tw to 0, 0 to big.height - th, big.width - tw to big.height - th)) {
+            val o = Hybrid.ask(android.graphics.Bitmap.createBitmap(big, x, y, tw, th), Prompts.NORTH, "", Prompts.MAX_TOKENS, cloudAllowed)
+            if (o is Hybrid.Outcome.Answer) {
+                ms += o.ms
+                if (parseObject(o.text)?.opt("north_arrow_visible") == true) return o.copy(ms = ms)
+            }
+        }
+        return first.copy(ms = ms)
+    }
+
+    /** Optional arrows are only reported when seen. */
     private suspend fun northResult(o: Hybrid.Outcome, need: Need): CheckResult? {
         if (o is Hybrid.Outcome.NotChecked) return if (need == Need.REQUIRED) notChecked("north", "North arrow", o) else
             CheckResult("north", "North arrow", CheckStatus.OK, "North arrow optional", o.reason, CheckSource.NONE, o.ms)

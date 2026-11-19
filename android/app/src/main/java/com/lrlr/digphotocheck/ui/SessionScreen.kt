@@ -150,6 +150,7 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
             val (status, color) = when {
                 r.state == RecordState.CHECKING -> "CHECKING" to Field.Steel
                 r.decision == Decision.RETAKE -> "RETAKEN" to Field.Steel
+                r.decision == Decision.VOID -> "VOID" to Field.Steel
                 r.decision == Decision.KEPT -> "REVIEWED" to Field.OkFg
                 r.notCheckedOnDevice -> "NOT CHECKED" to Field.UnkFg
                 r.needsReview -> "REVIEW" to Field.WarnFg
@@ -158,7 +159,7 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(status, style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = color, modifier = Modifier.align(Alignment.CenterVertically))
                 if (duplicate) StatusChip("Duplicate no.", CheckStatus.WARN)
-                val issues = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
+                val issues = r.openIssues
                 if (r.decision == Decision.NONE) issues.firstOrNull()?.let { StatusChip(it.text, it.status) }
                 if (r.decision == Decision.NONE && issues.size > 1) Text("+${issues.size - 1}", style = Mono.copy(fontSize = 12.sp), color = Field.Steel,
                     modifier = Modifier.align(Alignment.CenterVertically))

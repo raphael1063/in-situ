@@ -33,7 +33,7 @@ class DebugImportActivity : Activity() {
         Log.i(TAG, "start cloudAllowed=$cloud uidTx=${android.net.TrafficStats.getUidTxBytes(uid)} uidRx=${android.net.TrafficStats.getUidRxBytes(uid)}")
         if (cloud == null) { Log.e(TAG, "site consent not set; pass --es cloud on|off"); finish(); return }
         val spec = intent.getStringExtra("files").orEmpty()
-        val names = File(dir, spec).takeIf { spec.isNotEmpty() && it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
+        val names = File(dir, spec).takeIf { spec.endsWith(".txt") && it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
             ?: spec.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         val ctx = runCatching {
             val a = JSONArray(File(dir, "labels.json").readText())
@@ -47,6 +47,9 @@ class DebugImportActivity : Activity() {
             while (dst.exists()) { Thread.sleep(2); dst = app.photos.newPhotoFile() }
             src.copyTo(dst)
             val type = intent.getStringExtra("type") ?: ctx[n]?.takeIf { t -> guide.types.any { it.id == t } } ?: guide.types.first().id
+            // Optional per-run register line (screen-free archive tests): --es context X --es shotType mid
+            intent.getStringExtra("context")?.let { app.photos.lastContext = it }
+            intent.getStringExtra("shotType")?.let { app.photos.lastShotType = it }
             val id = app.photos.onSaved(dst, type, site, cloud)
             Log.i(TAG, "imported $n as $id type=$type cloudAllowed=$cloud")
             Thread.sleep(5) // distinct file names / createdAt order

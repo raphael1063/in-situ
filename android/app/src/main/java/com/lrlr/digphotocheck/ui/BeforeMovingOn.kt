@@ -63,7 +63,7 @@ fun openItems(context: String, siteRecords: List<PhotoRecord>): List<OpenItem> {
     }
     // Context coverage: start / during / end shots are the usual set for a context.
     if (inCtx.isNotEmpty()) {
-        val have = inCtx.filter { it.decision != Decision.RETAKE }.map { it.shotType }.toSet()
+        val have = inCtx.filter { it.decision != Decision.RETAKE && it.decision != Decision.VOID }.map { it.shotType }.toSet()
         val missing = listOf("pre" to "pre-ex", "mid" to "mid-ex", "post" to "post-ex").filter { it.first !in have }.map { it.second }
         if (missing.isNotEmpty()) out += OpenItem("No ${missing.joinToString(" / ")} shot for this context",
             "Usual set is a shot at the start, during and end of each context. Skip if your project doesn't need it.", blocking = false)

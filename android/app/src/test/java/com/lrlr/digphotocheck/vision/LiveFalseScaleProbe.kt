@@ -45,3 +45,29 @@ class LiveScaleOnSetProbe {
         println("SETPROBE pos=$pos neg=$neg  n>=1: tp=$tp1 fp=$fp1   n>=2: tp=$tp2 fp=$fp2")
     }
 }
+
+/** Diagnostic: post-capture detector (800 px, with tilted lines) over the archive set; prints every hit with colour stats. */
+class ArchiveScaleHitsProbe {
+    @Test fun probe() {
+        val dir = File(System.getProperty("user.home"), "LRLRProject/research/hackathons/firebase/archive-photos/images")
+        assumeTrue(System.getenv("ARCHIVE_PROBE") != null && dir.isDirectory)
+        val out = StringBuilder()
+        for (f in dir.listFiles()!!.filter { it.name.endsWith(".jpg") }.sortedBy { it.name }) {
+            val img = ImageIO.read(f) ?: continue
+            val size = (System.getenv("ARCHIVE_SIZE") ?: "800").toInt()
+            val s = size.toDouble() / maxOf(img.width, img.height)
+            val w = (img.width * s).toInt(); val h = (img.height * s).toInt()
+            val sc = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            sc.createGraphics().apply { setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); drawImage(img, 0, 0, w, h, null); dispose() }
+            val rgb = IntArray(w * h) { k -> sc.getRGB(k % w, k / w) }
+            val g = FloatArray(w * h) { k -> val c = rgb[k]; (0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)) }
+            val r = ScaleDetector.detect(g, w, h, ScaleDetector.Params().scaledTo(maxOf(w, h)))
+            val hits = r.hits.joinToString(",") { (k, b) ->
+                val st = ScaleColour.stats(rgb, w, h, b)
+                "{\"kind\":\"$k\",\"box\":[${b.joinToString()}],\"stats\":[${st.joinToString()}]}"
+            }
+            out.append("{\"file\":\"${f.name}\",\"ms\":${r.ms},\"hits\":[$hits]}\n")
+        }
+        File(System.getenv("ARCHIVE_PROBE")).writeText(out.toString())
+    }
+}

@@ -46,6 +46,9 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
 
     companion object { const val AUTO_SHOT = -1 }
 
+    /** Debug builds only (DebugLineReceiver): register line pushed from adb for screen-rig tests (context, shot type, find type). */
+    val debugLine = MutableStateFlow<Triple<String, String, String>?>(null)
+
     var lastContext: String
         get() = prefs.getString("context", "") ?: ""
         set(v) = prefs.edit().putString("context", v).apply()
@@ -124,9 +127,21 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     }
 
     /** Edits a person makes to a register line (caption, photographer, bearing). */
-    fun editLine(id: String, caption: String, photographer: String, bearing: Int?) = scope.launch {
-        update { l -> l.map { if (it.id != id) it else it.copy(caption = caption.trim(), photographer = photographer.trim(),
-            bearing = bearing ?: it.bearing, bearingEdited = it.bearingEdited || (bearing != null && bearing != it.bearing)) } }
+    fun editLine(id: String, caption: String, photographer: String, bearing: Int?, context: String? = null, shot: Int? = null, shotType: String? = null) = scope.launch {
+        var contextChanged = false
+        update { l -> l.map { if (it.id != id) it else {
+            contextChanged = context != null && context.trim() != it.context
+            it.copy(caption = caption.trim(), photographer = photographer.trim(),
+                bearing = bearing ?: it.bearing, bearingEdited = it.bearingEdited || (bearing != null && bearing != it.bearing),
+                context = context?.trim() ?: it.context, shot = shot ?: it.shot, shotType = shotType ?: it.shotType)
+        } } }
+        // The board is compared with the context, so a corrected context is checked again.
+        if (contextChanged) recheck(id)
+    }
+
+    /** A person's answer to one check ("wrong" / "right"), or null to clear it. */
+    fun answer(id: String, key: String, verdict: String?) = scope.launch {
+        update { l -> l.map { if (it.id != id) it else it.copy(human = if (verdict == null) it.human - key else it.human + (key to verdict)) } }
     }
 
     var photographer: String
@@ -162,19 +177,20 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         val dup = duplicateShots(site, rows)
-        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot,caption,photographer,origin,original_file,camera,image_size,bearing_source,north_ref,bearing_reliable\n")
+        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot,caption,photographer,origin,original_file,camera,image_size,bearing_source,north_ref,bearing_reliable,human_review\n")
         rows.forEach { r ->
             val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.hasIssues -> "has warnings"; else -> "looks good" }
             val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
+            val human = r.human.entries.joinToString("; ") { (k, v) -> "${r.checks.firstOrNull { it.key == k }?.text ?: k}: $v" }
             out.append(listOf(q(r.shotLabel.removePrefix("#")), r.shot.toString(), q(r.fileName), q(r.site), q(r.context), q(ShotTypes.of(r.shotType).label), q(labelOf(r.type)),
                 if (r.bearing >= 0) r.bearing.toString() else "", compass8(r.bearing), time.format(Date(r.createdAt)), status, q(warn),
-                when (r.decision) { Decision.KEPT -> "reviewed"; Decision.RETAKE -> "retaken"; else -> "" },
+                when (r.decision) { Decision.KEPT -> "reviewed"; Decision.RETAKE -> "retaken"; Decision.VOID -> "void" + (if (r.voidReason.isNotBlank()) ": ${r.voidReason}" else "") + (if (r.imageDeleted) " (image deleted)" else ""); else -> "" },
                 rows.firstOrNull { it.id == r.retakeOf }?.shot?.toString().orEmpty(),
                 q(r.checks.firstOrNull { it.key == "board" }?.detail?.substringAfter("Read \"", "")?.substringBefore("\"").orEmpty()
                     .ifEmpty { r.checks.firstOrNull { it.key == "board" }?.text?.removePrefix("Board reads ").orEmpty() }),
                 r.cloudAllowed.toString(), (r.shotLabel in dup).toString(), q(r.caption), q(r.photographer), r.origin, q(r.originalName), q(r.camera), r.imageSize,
                 if (r.bearing < 0) "" else if (r.bearingEdited) "entered" else "phone sensor (suggested)",
-                if (r.bearing < 0) "" else if (r.bearingTrue) "true" else "magnetic", (r.bearingReliable || r.bearingEdited).toString()).joinToString(",")).append('\n')
+                if (r.bearing < 0) "" else if (r.bearingTrue) "true" else "magnetic", (r.bearingReliable || r.bearingEdited).toString(), q(human)).joinToString(",")).append('\n')
         }
         val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
         f.writeText(out.toString())
@@ -185,6 +201,18 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         update { l -> l.map { if (it.id == id) it.copy(state = RecordState.CHECKING, checks = emptyList()) else it } }
         check(id)
     }
+
+    /** Strikes a shot from the register; the line and number stay. [deleteImage] also removes the photo file. */
+    fun voidShot(id: String, reason: String, deleteImage: Boolean) = scope.launch {
+        update { l -> l.map { r ->
+            if (r.id != id) r else {
+                val gone = deleteImage && File(dir, r.fileName).delete()
+                r.copy(decision = Decision.VOID, voidReason = reason.trim(), imageDeleted = r.imageDeleted || gone)
+            }
+        } }
+    }
+
+    fun unvoid(id: String) = scope.launch { update { l -> l.map { if (it.id == id && it.decision == Decision.VOID) it.copy(decision = Decision.NONE) else it } } }
 
     fun decide(id: String, d: Decision) = scope.launch { update { l -> l.map { if (it.id == id) it.copy(decision = d) else it } } }
 

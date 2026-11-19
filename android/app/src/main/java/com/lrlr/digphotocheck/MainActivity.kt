@@ -91,6 +91,14 @@ private fun App(app: DigApp) {
     var context by rememberSaveable { mutableStateOf(app.photos.lastContext) }
     var shotType by rememberSaveable { mutableStateOf(app.photos.lastShotType) }
     var shotOverride by rememberSaveable { mutableStateOf<Int?>(null) }
+    val debugLine by app.photos.debugLine.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(debugLine) {
+        debugLine?.let { (c, st, t) ->
+            if (c.isNotBlank()) { context = c; app.photos.lastContext = c }
+            if (st.isNotBlank()) { shotType = st; app.photos.lastShotType = st }
+            if (t.isNotBlank() && guide.types.any { it.id == t }) typeId = t
+        }
+    }
     var retakeOf by rememberSaveable { mutableStateOf("") }
     var beforeMovingOn by rememberSaveable { mutableStateOf(false) }
     var importMsg by remember { mutableStateOf<String?>(null) }
@@ -131,14 +139,18 @@ private fun App(app: DigApp) {
         Scaffold(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, contentColor = MaterialTheme.colorScheme.onBackground) { pad ->
             Box(Modifier.padding(pad).background(MaterialTheme.colorScheme.background)) {
                 ResultScreen(open, app.photos.file(open), guide.type(open.type).label, linkOf(open),
-                    onEditLine = { c, p, b -> app.photos.photographer = p; app.photos.editLine(open.id, c, p, b) },
+                    onEditLine = { e -> app.photos.photographer = e.photographer
+                        app.photos.editLine(open.id, e.caption, e.photographer, e.bearing, e.context, e.shot, e.shotType) },
+                    onAnswer = { k, v -> app.photos.answer(open.id, k, v) },
                     onRetake = {
                         // Same register line as the original; the new shot is linked when it is saved.
                         retakeOf = open.id; context = open.context; shotType = open.shotType; typeId = open.type
                         openId = null; tab = Tab.CAPTURE
                     },
                     onKeep = { app.photos.decide(open.id, Decision.KEPT); openId = null },
-                    onRecheck = { app.photos.recheck(open.id) })
+                    onRecheck = { app.photos.recheck(open.id) },
+                    onVoid = { reason, del -> app.photos.voidShot(open.id, reason, del) },
+                    onUnvoid = { app.photos.unvoid(open.id) })
             }
         }
         return
@@ -212,7 +224,8 @@ private fun App(app: DigApp) {
                     last = lastShot, lastFile = lastShot?.let { app.photos.file(it) },
                     newFile = { app.photos.newPhotoFile(guide.site, context, shot, prefix) },
                     onSaved = { f, h ->
-                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, h.deg, retakeOf, prefix,
+                        // Stay on the camera: checks run in the background; the last-photo thumb and a warning strip report them.
+                        app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, h.deg, retakeOf, prefix,
                             bearingTrue = h.trueNorth, bearingReliable = h.reliable))
                         shotOverride = null; retakeOf = ""
                     },
