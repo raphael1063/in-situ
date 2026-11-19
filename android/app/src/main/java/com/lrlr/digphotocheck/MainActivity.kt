@@ -97,6 +97,15 @@ private fun App(app: DigApp) {
     var shotOverride by rememberSaveable { mutableStateOf<Int?>(null) }
     var retakeOf by rememberSaveable { mutableStateOf("") }
     var beforeMovingOn by rememberSaveable { mutableStateOf(false) }
+    var importMsg by remember { mutableStateOf<String?>(null) }
+    val importCamera = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            val n = app.photos.importCameraPhotos(uris, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context,
+                shotOverride ?: 0, shotType, -1, shotPrefix = guide.rules.shotPrefix))
+            shotOverride = null
+            importMsg = "Imported $n camera photo(s) into context ${context.ifBlank { "—" }} as ${ShotTypesLabel(shotType)}. Checks are running."
+        }
+    }
     fun linkOf(r: com.lrlr.digphotocheck.data.PhotoRecord): String? {
         val orig = records.firstOrNull { it.id == r.retakeOf }
         val newer = records.firstOrNull { it.retakeOf == r.id }
@@ -126,6 +135,7 @@ private fun App(app: DigApp) {
         Scaffold { pad ->
             Box(Modifier.padding(pad)) {
                 ResultScreen(open, app.photos.file(open), guide.type(open.type).label, linkOf(open),
+                    onEditLine = { c, p, b -> app.photos.photographer = p; app.photos.editLine(open.id, c, p, b) },
                     onRetake = {
                         // Same register line as the original; the new shot is linked when it is saved.
                         retakeOf = open.id; context = open.context; shotType = open.shotType; typeId = open.type
@@ -183,6 +193,7 @@ private fun App(app: DigApp) {
                 )
                 Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
                     { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) }, onBeforeMovingOn = { beforeMovingOn = true },
+                    onImport = { importCamera.launch(arrayOf("image/jpeg")) }, importMsg = importMsg,
                     onExport = {
                         val f = app.photos.exportBundle(guide.site, guide.toJson().toString(1)) { guide.type(it).label }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
@@ -198,3 +209,5 @@ private fun App(app: DigApp) {
         }
     }
 }
+
+private fun ShotTypesLabel(id: String) = com.lrlr.digphotocheck.data.ShotTypes.of(id).label

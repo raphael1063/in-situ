@@ -74,7 +74,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     /** Called right after ImageCapture saved [file]: the record exists (and is persisted) before any check runs. */
     fun onSaved(file: File, m: CaptureMeta): String {
         val r = PhotoRecord(file.nameWithoutExtension, file.name, m.type, m.site, System.currentTimeMillis(), m.cloudAllowed,
-            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf, shotPrefix = m.shotPrefix)
+            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf, shotPrefix = m.shotPrefix, photographer = photographer)
         scope.launch {
             update { l ->
                 // shot = AUTO_SHOT: take the next free number inside the write lock (imports saved back to back).
@@ -85,6 +85,51 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         }
         return r.id
     }
+
+    /**
+     * Import JPEGs taken on a separate camera (card reader or the camera maker's app put them on the phone). The file
+     * is copied unchanged; the register keeps its original name, camera and capture time (EXIF), and the checks run on
+     * smaller copies like phone shots. Numbers continue the current sequence, in capture-time order.
+     */
+    fun importCameraPhotos(uris: List<android.net.Uri>, m: CaptureMeta): Int {
+        val cr = ctx.contentResolver
+        data class In(val uri: android.net.Uri, val name: String, val taken: Long, val camera: String, val size: String)
+        val ins = uris.mapNotNull { u ->
+            runCatching {
+                val name = cr.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "camera.jpg"
+                val exif = cr.openInputStream(u)!!.use { androidx.exifinterface.media.ExifInterface(it) }
+                val taken = exif.dateTimeOriginal ?: exif.dateTime ?: System.currentTimeMillis()
+                val cam = listOfNotNull(exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MAKE), exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MODEL))
+                    .joinToString(" ").trim()
+                val w = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_PIXEL_X_DIMENSION, 0).takeIf { it > 0 }
+                    ?: exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_WIDTH, 0)
+                val h = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_PIXEL_Y_DIMENSION, 0).takeIf { it > 0 }
+                    ?: exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_IMAGE_LENGTH, 0)
+                In(u, name, taken, cam, if (w > 0 && h > 0) "${w}×${h}" else "")
+            }.onFailure { Log.e("DigRepo", "import read failed $u", it) }.getOrNull()
+        }.sortedBy { it.taken }
+        var shot = if (m.shot > 0) m.shot else nextShot(m.site, _records.value, m.shotPrefix)
+        val recs = ins.mapNotNull { i ->
+            runCatching {
+                val f = newPhotoFile(m.site, m.context, shot, m.shotPrefix)
+                cr.openInputStream(i.uri)!!.use { src -> f.outputStream().use { src.copyTo(it) } }
+                PhotoRecord(f.nameWithoutExtension, f.name, m.type, m.site, i.taken, m.cloudAllowed, context = m.context, shot = shot++,
+                    shotType = m.shotType, bearing = -1, shotPrefix = m.shotPrefix, photographer = photographer, origin = "camera", originalName = i.name, camera = i.camera, imageSize = i.size)
+            }.onFailure { Log.e("DigRepo", "import copy failed ${i.name}", it) }.getOrNull()
+        }
+        scope.launch { update { it + recs }; recs.forEach { check(it.id) } }
+        return recs.size
+    }
+
+    /** Edits a person makes to a register line (caption, photographer, bearing). */
+    fun editLine(id: String, caption: String, photographer: String, bearing: Int?) = scope.launch {
+        update { l -> l.map { if (it.id != id) it else it.copy(caption = caption.trim(), photographer = photographer.trim(),
+            bearing = bearing ?: it.bearing, bearingEdited = it.bearingEdited || (bearing != null && bearing != it.bearing)) } }
+    }
+
+    var photographer: String
+        get() = prefs.getString("photographer", "") ?: ""
+        set(v) = prefs.edit().putString("photographer", v).apply()
 
     /** Debug import path (no register fields from the capture screen). */
     fun onSaved(file: File, type: String, site: String, cloudAllowed: Boolean): String =
@@ -115,7 +160,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         val dup = duplicateShots(site, rows)
-        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot\n")
+        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot,caption,photographer,origin,original_file,camera,image_size,bearing_source\n")
         rows.forEach { r ->
             val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.hasIssues -> "has warnings"; else -> "looks good" }
             val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
@@ -125,7 +170,8 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
                 rows.firstOrNull { it.id == r.retakeOf }?.shot?.toString().orEmpty(),
                 q(r.checks.firstOrNull { it.key == "board" }?.detail?.substringAfter("Read \"", "")?.substringBefore("\"").orEmpty()
                     .ifEmpty { r.checks.firstOrNull { it.key == "board" }?.text?.removePrefix("Board reads ").orEmpty() }),
-                r.cloudAllowed.toString(), (r.shotLabel in dup).toString()).joinToString(",")).append('\n')
+                r.cloudAllowed.toString(), (r.shotLabel in dup).toString(), q(r.caption), q(r.photographer), r.origin, q(r.originalName), q(r.camera), r.imageSize,
+                if (r.bearing < 0) "" else if (r.bearingEdited) "entered" else "phone sensor (suggested)").joinToString(",")).append('\n')
         }
         val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
         f.writeText(out.toString())

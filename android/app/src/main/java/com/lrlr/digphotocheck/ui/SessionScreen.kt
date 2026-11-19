@@ -63,6 +63,8 @@ fun RegisterScreen(
     onExport: () -> Unit,
     linkOf: (PhotoRecord) -> String?,
     onBeforeMovingOn: () -> Unit,
+    onImport: () -> Unit,
+    importMsg: String?,
 ) {
     var reviewOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -84,6 +86,8 @@ fun RegisterScreen(
             OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export") }
         }
         androidx.compose.material3.Button(onBeforeMovingOn, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Before moving on: check a context") }
+        androidx.compose.material3.TextButton(onImport) { Text("Import photos from a camera (JPEG)…") }
+        importMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(query, { query = it.filter(Char::isDigit).take(5) }, singleLine = true, placeholder = { Text("Shot #") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
@@ -124,7 +128,7 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
             }
             Text(r.shotLabel + " · ${ShotTypes.of(r.shotType).label}" +
                 if (r.bearing >= 0) " · ${compass8(r.bearing)} ${r.bearing}°" else "", style = MaterialTheme.typography.titleSmall)
-            Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}" + (if (ShotTypes.checksFind(r.shotType)) " · $findLabel" else "") + " · ${r.fileName}",
+            Text((if (r.origin == "camera") "Camera · " else "") + "${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}" + (if (ShotTypes.checksFind(r.shotType)) " · $findLabel" else "") + " · ${r.fileName}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(if (r.decision == Decision.RETAKE && link != null) link else status + (link?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

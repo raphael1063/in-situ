@@ -211,6 +211,9 @@ function renderDetail() {
   d.append(
     h('h2', {}, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? '')),
     h('p', { class: 'muted' }, `Context ${r.context || '—'} · ${type?.label ?? r.type} · ${new Date(r.createdAt).toLocaleString()} · ${r.file}`),
+    r.origin === 'camera' ? h('p', { class: 'muted' }, `Camera photo · original ${r.originalName}${r.camera ? ' · ' + r.camera : ''}${r.imageSize ? ' · ' + r.imageSize : ''} · phone checks ran on smaller copies`) : null,
+    h('p', {}, [r.bearing >= 0 ? `Facing ${compass8(r.bearing)} ${r.bearing}°${r.bearingEdited ? '' : ' (phone sensor, suggested)'}` : 'Direction not set',
+      r.photographer ? `by ${r.photographer}` : null, r.caption || null].filter(Boolean).join(' · ')),
     fig,
     h('div', { class: 'checks' }, [...r.checks].map((c) => h('div', { class: 'check' },
       h('span', { class: 'chip ' + c.status }, c.text),
@@ -244,9 +247,10 @@ function selectNext() {
 
 $('#export-csv').addEventListener('click', () => {
   const q = (s) => `"${String(s ?? '').replaceAll('"', '""')}"`;
-  const head = 'shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,status,warnings,note';
-  const rows = [...pack.records].sort((a, b) => a.shot - b.shot).map((r) => [r.shot, q(r.file), q(r.site), q(r.context), q(SHOT[r.shotType]),
+  const head = 'shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,status,warnings,note,caption,photographer,origin,original_file,camera';
+  const rows = [...pack.records].sort((a, b) => a.shot - b.shot).map((r) => [q(label(r).replace('#', '')), q(r.file), q(r.site), q(r.context), q(SHOT[r.shotType]),
     q(pack.guide?.types?.find((t) => t.id === r.type)?.label ?? r.type), r.bearing >= 0 ? r.bearing : '', compass8(r.bearing),
-    new Date(r.createdAt).toISOString(), state(r), q(issues(r).map((c) => c.text).join('; ')), q(r._note)].join(','));
+    new Date(r.createdAt).toISOString(), state(r), q(issues(r).map((c) => c.text).join('; ')), q(r._note), q(r.caption), q(r.photographer),
+    r.origin ?? 'phone', q(r.originalName), q(r.camera)].join(','));
   h('a', { href: URL.createObjectURL(new Blob([[head, ...rows].join('\n')], { type: 'text/csv' })), download: 'photo-register-reviewed.csv' }).click();
 });

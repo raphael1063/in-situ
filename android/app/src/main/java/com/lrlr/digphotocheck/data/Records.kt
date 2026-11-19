@@ -55,6 +55,14 @@ data class PhotoRecord(
     val bearing: Int = -1,      // degrees from north the camera faced (or the phone's top for overhead shots); -1 unknown
     val retakeOf: String = "",  // id of the photo this one replaces (the original is kept, marked RETAKE)
     val shotPrefix: String = "", // project shot prefix at capture time (A -> A-0012)
+    // Photos taken on a separate camera and imported: kept as the original file, with its name, camera and time.
+    val origin: String = "phone",  // "phone" (taken in the app) or "camera" (imported JPEG)
+    val originalName: String = "",
+    val camera: String = "",       // EXIF make/model
+    val imageSize: String = "",    // original pixel size, e.g. 6000×4000 (checks run on smaller copies)
+    val caption: String = "",
+    val photographer: String = "",
+    val bearingEdited: Boolean = false, // bearing typed by a person rather than taken from the phone sensor
 ) {
     val shotLabel: String get() = if (shot > 0) "#" + shotLabel(shotPrefix, shot) else "—"
     /** Any warning, unknown result or a check that could not run → a person should look at it. */
@@ -74,6 +82,8 @@ data class PhotoRecord(
         .put("findBoxes", JSONArray(findBoxes.map { JSONArray(it.toList()) }))
         .put("scaleBox", scaleBox?.let { JSONArray(it.toList()) }).put("totalMs", totalMs)
         .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing).put("retakeOf", retakeOf).put("shotPrefix", shotPrefix)
+        .put("origin", origin).put("originalName", originalName).put("camera", camera).put("imageSize", imageSize)
+        .put("caption", caption).put("photographer", photographer).put("bearingEdited", bearingEdited)
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -88,6 +98,8 @@ data class PhotoRecord(
                 (0 until fb.length()).map { box(fb.getJSONArray(it)) },
                 o.optJSONArray("scaleBox")?.let { box(it) }, o.optLong("totalMs"),
                 o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1), o.optString("retakeOf"), o.optString("shotPrefix"),
+                o.optString("origin", "phone"), o.optString("originalName"), o.optString("camera"), o.optString("imageSize"),
+                o.optString("caption"), o.optString("photographer"), o.optBoolean("bearingEdited"),
             )
         }
     }

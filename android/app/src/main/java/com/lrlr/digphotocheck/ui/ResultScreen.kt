@@ -68,9 +68,12 @@ fun nextAction(r: PhotoRecord): String? {
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit) {
+fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onEditLine: (String, String, Int?) -> Unit,
+                 onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit) {
     val bmp = rememberPhoto(file, 1200)
     var details by rememberSaveable(r.id) { mutableStateOf(false) }
+    var edit by rememberSaveable(r.id) { mutableStateOf(false) }
+    if (edit) LineEditDialog(r, onDone = { c, p, b -> onEditLine(c, p, b); edit = false }, onCancel = { edit = false })
     val action = nextAction(r)
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -89,6 +92,15 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             (if (ShotTypes.checksFind(r.shotType)) " · $typeLabel" else "") + " · ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         link?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+        if (r.origin == "camera") Text("Camera photo · original ${r.originalName}" + (if (r.camera.isNotBlank()) " · ${r.camera}" else "") +
+            (if (r.imageSize.isNotBlank()) " · ${r.imageSize}" else "") + " · checks ran on smaller copies (up to 1600 px), so fine focus is not confirmed",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(listOfNotNull(
+            if (r.bearing >= 0) "Facing ${com.lrlr.digphotocheck.data.compass8(r.bearing)} ${r.bearing}°" + if (r.bearingEdited) "" else " (phone sensor, suggested)" else "Direction not set",
+            r.photographer.takeIf { it.isNotBlank() }?.let { "by $it" },
+            r.caption.takeIf { it.isNotBlank() }).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall)
+        TextButton({ edit = true }) { Text("Edit register line (caption, photographer, direction)") }
         val ratio = bmp?.let { it.width.toFloat() / it.height } ?: (3f / 4f)
         Box(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally).aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
             bmp?.let { Image(it.asImageBitmap(), "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
@@ -121,4 +133,27 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
         Button(onKeep, Modifier.weight(1f)) { Text(if (action == null) "Done" else "Mark reviewed") }
     }
     }
+}
+
+@Composable
+private fun LineEditDialog(r: PhotoRecord, onDone: (String, String, Int?) -> Unit, onCancel: () -> Unit) {
+    var caption by rememberSaveable { mutableStateOf(r.caption) }
+    var who by rememberSaveable { mutableStateOf(r.photographer) }
+    var deg by rememberSaveable { mutableStateOf(if (r.bearing >= 0) r.bearing.toString() else "") }
+    val b = deg.toIntOrNull()?.takeIf { it in 0..359 }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Register line ${r.shotLabel}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(caption, { caption = it }, label = { Text("Caption / description") }, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(who, { who = it }, label = { Text("Photographer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(deg, { deg = it.filter(Char::isDigit).take(3) }, singleLine = true,
+                    label = { Text("Direction (degrees from north)") }, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text(if (deg.isNotEmpty() && b == null) "0 to 359" else if (r.bearingEdited) "Entered by hand" else "From the phone sensor (magnetic north). Correct it if needed.") })
+            }
+        },
+        confirmButton = { Button({ onDone(caption, who, b) }, enabled = deg.isEmpty() || b != null) { Text("Save") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
 }
