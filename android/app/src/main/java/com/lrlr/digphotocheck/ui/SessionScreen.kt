@@ -62,6 +62,7 @@ fun RegisterScreen(
     onOpen: (PhotoRecord) -> Unit,
     onExport: () -> Unit,
     linkOf: (PhotoRecord) -> String?,
+    onBeforeMovingOn: () -> Unit,
 ) {
     var reviewOnly by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -82,6 +83,7 @@ fun RegisterScreen(
             }
             OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export") }
         }
+        androidx.compose.material3.Button(onBeforeMovingOn, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Before moving on: check a context") }
         Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(query, { query = it.filter(Char::isDigit).take(5) }, singleLine = true, placeholder = { Text("Shot #") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))

@@ -96,6 +96,7 @@ private fun App(app: DigApp) {
     var shotType by rememberSaveable { mutableStateOf(app.photos.lastShotType) }
     var shotOverride by rememberSaveable { mutableStateOf<Int?>(null) }
     var retakeOf by rememberSaveable { mutableStateOf("") }
+    var beforeMovingOn by rememberSaveable { mutableStateOf(false) }
     fun linkOf(r: com.lrlr.digphotocheck.data.PhotoRecord): String? {
         val orig = records.firstOrNull { it.id == r.retakeOf }
         val newer = records.firstOrNull { it.retakeOf == r.id }
@@ -137,6 +138,14 @@ private fun App(app: DigApp) {
         return
     }
     if (openId != null) { CenteredBox { CircularProgressIndicator() }; return } // record is being added
+    if (beforeMovingOn) {
+        BackHandler { beforeMovingOn = false }
+        Scaffold { pad -> Box(Modifier.padding(pad)) {
+            com.lrlr.digphotocheck.ui.BeforeMovingOnScreen(records.filter { it.site == guide.site }, context,
+                onOpen = { openId = it.id }, onClose = { beforeMovingOn = false })
+        } }
+        return
+    }
 
     val siteRecords = records.filter { it.site == guide.site }
     val lastShot = siteRecords.maxByOrNull { it.createdAt }
@@ -173,7 +182,7 @@ private fun App(app: DigApp) {
                     heading = heading,
                 )
                 Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
-                    { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) },
+                    { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) }, onBeforeMovingOn = { beforeMovingOn = true },
                     onExport = {
                         val f = app.photos.exportBundle(guide.site, guide.toJson().toString(1)) { guide.type(it).label }
                         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
