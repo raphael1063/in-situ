@@ -185,7 +185,7 @@ fun CaptureScreen(
                     if (hints.ready) {
                         if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
                         if (hints.dark) StatusChip("Photo looks dark", CheckStatus.WARN)
-                        if (hints.scaleFound) StatusChip("Scale found", CheckStatus.OK)
+                        if (hints.scaleFound) StatusChip("Possible scale", CheckStatus.OK)
                     }
                 }
                 if (findShot) Text("Keep finds inside the dashed frame", color = Color.White, style = MaterialTheme.typography.labelMedium,

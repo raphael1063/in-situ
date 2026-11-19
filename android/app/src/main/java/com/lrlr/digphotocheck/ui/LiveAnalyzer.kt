@@ -17,6 +17,13 @@ data class LiveHints(val blurry: Boolean = false, val dark: Boolean = false, val
  * the classical scale detector every ~1.2 s on a downscaled frame. Hints are smoothed over a few frames.
  */
 class LiveAnalyzer : ImageAnalysis.Analyzer {
+    private fun overlap(a: IntArray, b: IntArray): Double {
+        val y0 = maxOf(a[0], b[0]); val x0 = maxOf(a[1], b[1]); val y1 = minOf(a[2], b[2]); val x1 = minOf(a[3], b[3])
+        val inter = maxOf(0, y1 - y0 + 6) * maxOf(0, x1 - x0) // +6: thin bars jitter by a few rows
+        val area = { c: IntArray -> (c[2] - c[0] + 6) * (c[3] - c[1]) }
+        return inter.toDouble() / minOf(area(a), area(b)).coerceAtLeast(1)
+    }
+
     private val _hints = MutableStateFlow(LiveHints())
     val hints: StateFlow<LiveHints> = _hints
     private var lastQ = 0L
@@ -24,6 +31,7 @@ class LiveAnalyzer : ImageAnalysis.Analyzer {
     private var blurVotes = 0
     private var darkVotes = 0
     private var scaleHits = 0
+    private var lastBox: IntArray? = null
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -40,7 +48,11 @@ class LiveAnalyzer : ImageAnalysis.Analyzer {
                 lastS = now
                 val p = ScaleDetector.Params(tilted = false).scaledTo(maxOf(g.w, g.h))
                 val r = ScaleDetector.detect(g.px, g.w, g.h, p)
-                scaleHits = if (r.present) 2 else (scaleHits - 1).coerceAtLeast(0) // keep the chip ~1 cycle after losing it
+                // Show the hint only when the same spot is found on two analyses in a row (~2.4 s): a single frame of
+                // a periodic pattern (screen moire, a row of icons, fencing) no longer flashes the chip.
+                val stable = r.present && lastBox?.let { b -> overlap(b, r.box!!) > 0.3 } == true
+                lastBox = if (r.present) r.box else null
+                scaleHits = if (stable) 2 else if (r.present) scaleHits else (scaleHits - 1).coerceAtLeast(0)
                 scale = scaleHits > 0
             }
             _hints.value = LiveHints(blurVotes >= 3, darkVotes >= 3, scale, true)
