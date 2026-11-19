@@ -144,7 +144,7 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
             Row {
                 Text(r.shotLabel.removePrefix("#"), style = Mono.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), modifier = Modifier.width(72.dp))
                 Text(ShotTypes.of(r.shotType).short.uppercase(), style = Mono.copy(fontSize = 13.sp), modifier = Modifier.width(72.dp))
-                Text(if (r.bearing >= 0) "${compass8(r.bearing).padEnd(2)} %03d°".format(r.bearing) else "—", style = Mono.copy(fontSize = 13.sp), modifier = Modifier.width(72.dp))
+                Text(r.bearingLabel, style = Mono.copy(fontSize = 13.sp), color = if (r.bearingReliable || r.bearingEdited) Field.Ink else Field.Orange, modifier = Modifier.width(96.dp))
                 Text(time, style = Mono.copy(fontSize = 13.sp), color = Field.Steel)
             }
             val (status, color) = when {

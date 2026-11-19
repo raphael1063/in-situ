@@ -97,7 +97,8 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             (if (r.imageSize.isNotBlank()) " · ${r.imageSize}" else "") + " · checks ran on smaller copies (up to 1600 px), so fine focus is not confirmed",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(listOfNotNull(
-            if (r.bearing >= 0) "Facing ${com.lrlr.digphotocheck.data.compass8(r.bearing)} ${r.bearing}°" + if (r.bearingEdited) "" else " (phone sensor, suggested)" else "Direction not set",
+            if (r.bearing >= 0) "Facing ${r.bearingLabel}" + (if (r.bearingTrue) " (true north)" else " (magnetic north)") +
+                (if (r.bearingEdited) "" else if (!r.bearingReliable) " · compass was not calibrated, check it" else " · phone sensor, suggested") else "Direction not set",
             r.photographer.takeIf { it.isNotBlank() }?.let { "by $it" },
             r.caption.takeIf { it.isNotBlank() }).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall)

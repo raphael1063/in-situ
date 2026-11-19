@@ -64,7 +64,11 @@ function renderRules() {
   }
   $('#prefix').value = p.shotPrefix ?? '';
   $('#human-remains').checked = p.keepHumanRemainsOnDevice !== false;
+  $('#site-lat').value = p.siteLat ?? ''; $('#site-lon').value = p.siteLon ?? '';
 }
+const num = (v, lim) => { const n = parseFloat(v); return Number.isFinite(n) && Math.abs(n) <= lim ? n : null; };
+$('#site-lat').addEventListener('input', (e) => (guide.project.siteLat = num(e.target.value, 90)));
+$('#site-lon').addEventListener('input', (e) => (guide.project.siteLon = num(e.target.value, 180)));
 $('#prefix').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); guide.project.shotPrefix = e.target.value; });
 $('#human-remains').addEventListener('change', (e) => (guide.project.keepHumanRemainsOnDevice = e.target.checked));
 guide.types.forEach((t) => (t.status = 'sample'));
@@ -188,7 +192,7 @@ function renderReview() {
       list.append(h('button', { class: 'item' + (selected === r ? ' sel' : ''), onclick: () => { selected = r; renderReview(); } },
         h('img', { src: urlOf(r.file), alt: '' }),
         h('div', {},
-          h('div', { class: 'l1' }, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${r.bearing}°` : '')),
+          h('div', { class: 'l1' }, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${String(r.bearing).padStart(3, '0')}°${r.bearingTrue ? 'T' : 'M'}${r.bearingReliable === false && !r.bearingEdited ? '?' : ''}` : '')),
           h('div', { class: 'l2' }, { review: 'Needs review', reviewed: 'Reviewed', retaken: 'Retaken', ok: 'Looks good' }[state(r)] +
             (r._note ? ' · note' : '')),
           is.length && state(r) === 'review' ? h('div', { class: 'chips' }, h('span', { class: 'chip ' + is[0].status }, is[0].text), is.length > 1 ? h('span', { class: 'muted' }, ` +${is.length - 1}`) : null) : null)));
@@ -212,7 +216,7 @@ function renderDetail() {
     h('h2', {}, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? '')),
     h('p', { class: 'muted' }, `Context ${r.context || '—'} · ${type?.label ?? r.type} · ${new Date(r.createdAt).toLocaleString()} · ${r.file}`),
     r.origin === 'camera' ? h('p', { class: 'muted' }, `Camera photo · original ${r.originalName}${r.camera ? ' · ' + r.camera : ''}${r.imageSize ? ' · ' + r.imageSize : ''} · phone checks ran on smaller copies`) : null,
-    h('p', {}, [r.bearing >= 0 ? `Facing ${compass8(r.bearing)} ${r.bearing}°${r.bearingEdited ? '' : ' (phone sensor, suggested)'}` : 'Direction not set',
+    h('p', {}, [r.bearing >= 0 ? `Facing ${compass8(r.bearing)} ${r.bearing}° ${r.bearingTrue ? 'true' : 'magnetic'} north${r.bearingEdited ? '' : r.bearingReliable === false ? ' (compass not calibrated, check it)' : ' (phone sensor, suggested)'}` : 'Direction not set',
       r.photographer ? `by ${r.photographer}` : null, r.caption || null].filter(Boolean).join(' · ')),
     fig,
     h('div', { class: 'checks' }, [...r.checks].map((c) => h('div', { class: 'check' },

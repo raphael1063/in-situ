@@ -41,7 +41,8 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
 
     /** What the recorder set on the capture screen; kept across app restarts like a paper register's current line. */
     data class CaptureMeta(val type: String, val site: String, val cloudAllowed: Boolean, val context: String, val shot: Int,
-                           val shotType: String, val bearing: Int, val retakeOf: String = "", val shotPrefix: String = "")
+                           val shotType: String, val bearing: Int, val retakeOf: String = "", val shotPrefix: String = "",
+                           val bearingTrue: Boolean = false, val bearingReliable: Boolean = true)
 
     companion object { const val AUTO_SHOT = -1 }
 
@@ -74,7 +75,8 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     /** Called right after ImageCapture saved [file]: the record exists (and is persisted) before any check runs. */
     fun onSaved(file: File, m: CaptureMeta): String {
         val r = PhotoRecord(file.nameWithoutExtension, file.name, m.type, m.site, System.currentTimeMillis(), m.cloudAllowed,
-            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf, shotPrefix = m.shotPrefix, photographer = photographer)
+            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf, shotPrefix = m.shotPrefix, photographer = photographer,
+            bearingTrue = m.bearingTrue, bearingReliable = m.bearingReliable)
         scope.launch {
             update { l ->
                 // shot = AUTO_SHOT: take the next free number inside the write lock (imports saved back to back).
@@ -160,7 +162,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         val dup = duplicateShots(site, rows)
-        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot,caption,photographer,origin,original_file,camera,image_size,bearing_source\n")
+        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot,caption,photographer,origin,original_file,camera,image_size,bearing_source,north_ref,bearing_reliable\n")
         rows.forEach { r ->
             val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.hasIssues -> "has warnings"; else -> "looks good" }
             val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
@@ -171,7 +173,8 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
                 q(r.checks.firstOrNull { it.key == "board" }?.detail?.substringAfter("Read \"", "")?.substringBefore("\"").orEmpty()
                     .ifEmpty { r.checks.firstOrNull { it.key == "board" }?.text?.removePrefix("Board reads ").orEmpty() }),
                 r.cloudAllowed.toString(), (r.shotLabel in dup).toString(), q(r.caption), q(r.photographer), r.origin, q(r.originalName), q(r.camera), r.imageSize,
-                if (r.bearing < 0) "" else if (r.bearingEdited) "entered" else "phone sensor (suggested)").joinToString(",")).append('\n')
+                if (r.bearing < 0) "" else if (r.bearingEdited) "entered" else "phone sensor (suggested)",
+                if (r.bearing < 0) "" else if (r.bearingTrue) "true" else "magnetic", (r.bearingReliable || r.bearingEdited).toString()).joinToString(",")).append('\n')
         }
         val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
         f.writeText(out.toString())

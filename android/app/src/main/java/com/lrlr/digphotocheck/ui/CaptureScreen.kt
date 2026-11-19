@@ -101,10 +101,10 @@ fun CaptureScreen(
     last: PhotoRecord?,
     lastFile: File?,
     newFile: () -> File,
-    onSaved: (File, Int) -> Unit,
+    onSaved: (File, Heading) -> Unit,
     onOpen: (PhotoRecord) -> Unit,
     onCloudChip: () -> Unit,
-    heading: Int,
+    heading: Heading,
 ) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -151,8 +151,13 @@ fun CaptureScreen(
                 }
                 Text(guide.site, color = onDark.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
-            Text(if (heading >= 0) "${compass8(heading)} %03d°".format(heading) else "NO COMPASS", color = onDark, style = Mono.copy(fontSize = 13.sp),
-                modifier = Modifier.semantics { contentDescription = if (heading >= 0) "Facing ${compass8(heading)}, $heading degrees" else "No compass" })
+            Column(horizontalAlignment = Alignment.End) {
+                Text(if (heading.deg >= 0) "${compass8(heading.deg)} ${heading.label}" else "NO COMPASS", color = if (heading.reliable) onDark else Field.Orange,
+                    style = Mono.copy(fontSize = 13.sp),
+                    modifier = Modifier.semantics { contentDescription = if (heading.deg >= 0) "Facing ${compass8(heading.deg)}, ${heading.deg} degrees, " +
+                        (if (heading.trueNorth) "true north" else "magnetic north") + if (heading.reliable) "" else ", compass needs calibration" else "No compass" })
+                if (heading.deg >= 0 && !heading.reliable) Text("CALIBRATE", color = Field.Orange, style = Mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold))
+            }
             AssistChip(onClick = onCloudChip, label = { Text(if (cloudAllowed) "CLOUD ON" else "CLOUD OFF", color = if (cloudAllowed) onDark else Field.Orange, style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)) },
                 shape = RoundedCornerShape(3.dp),
                 modifier = Modifier.semantics { contentDescription = if (cloudAllowed) "Cloud checks on for this site. Change in Settings." else "Cloud checks off for this site. Change in Settings." })
@@ -164,6 +169,7 @@ fun CaptureScreen(
                 val findShot = ShotTypes.checksFind(shotType)
                 if (findShot) SafeFrameOverlay()
                 Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (heading.deg >= 0 && !heading.reliable) StatusChip("Compass: move the phone in a figure 8", CheckStatus.UNKNOWN)
                     if (hints.ready) {
                         if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
                         if (hints.dark) StatusChip("Photo looks dark", CheckStatus.WARN)
@@ -194,7 +200,7 @@ fun CaptureScreen(
                 shape = CircleShape, color = Color.White, border = BorderStroke(4.dp, Color(0xFF9E9E9E)),
                 modifier = Modifier.size(76.dp).semantics { contentDescription = "Take photo" }.clickable(enabled = !busy, role = Role.Button) {
                     busy = true
-                    val bearing = heading
+                    val bearing = heading // circular mean of the last second before the shutter
                     val f = newFile()
                     capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(ctx),
                         object : ImageCapture.OnImageSavedCallback {

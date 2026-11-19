@@ -37,9 +37,11 @@ data class ProjectRules(
     val shots: Map<String, ShotRule> = DEFAULT_SHOTS,
     val shotPrefix: String = "",               // e.g. photographer or camera code: "A" -> A-0001
     val keepHumanRemainsOnDevice: Boolean = true, // photos expected to show human remains never go to the cloud
+    val siteLat: Double? = null, val siteLon: Double? = null, // for true-north bearings (offline declination)
 ) {
     fun rule(shotType: String) = shots[shotType] ?: DEFAULT_SHOTS[shotType] ?: DEFAULT_SHOTS.getValue("find")
     fun toJson(): JSONObject = JSONObject().put("shotPrefix", shotPrefix).put("keepHumanRemainsOnDevice", keepHumanRemainsOnDevice)
+        .put("siteLat", siteLat).put("siteLon", siteLon)
         .put("shots", JSONObject().apply { shots.forEach { (k, v) -> put(k, v.toJson()) } })
     companion object {
         val DEFAULT_SHOTS = mapOf(
@@ -57,6 +59,8 @@ data class ProjectRules(
                 DEFAULT_SHOTS.mapValues { (k, d) -> s?.optJSONObject(k)?.let { ShotRule.fromJson(it, d) } ?: d },
                 o.optString("shotPrefix").trim().uppercase().filter { it.isLetterOrDigit() }.take(4),
                 o.optBoolean("keepHumanRemainsOnDevice", true),
+                o.optDouble("siteLat").takeIf { !it.isNaN() && it in -90.0..90.0 },
+                o.optDouble("siteLon").takeIf { !it.isNaN() && it in -180.0..180.0 },
             )
         }
     }
@@ -104,6 +108,8 @@ class GuideStore(private val ctx: Context) {
         require(g.types.all { it.appearance.isNotBlank() }) { "a find type has no text" }
         save(g); null
     }.getOrElse { "Not a valid guide file: ${it.message}" }
+
+    fun setSitePosition(lat: Double?, lon: Double?) { val g = _guide.value; save(g.copy(rules = g.rules.copy(siteLat = lat, siteLon = lon))) }
 
     fun resetToSample() { file.delete(); _guide.value = bundled() }
 

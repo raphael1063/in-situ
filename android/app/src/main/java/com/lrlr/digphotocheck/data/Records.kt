@@ -63,7 +63,11 @@ data class PhotoRecord(
     val caption: String = "",
     val photographer: String = "",
     val bearingEdited: Boolean = false, // bearing typed by a person rather than taken from the phone sensor
+    val bearingTrue: Boolean = false,     // true north (site declination applied) vs magnetic north
+    val bearingReliable: Boolean = true,  // magnetometer was calibrated (accuracy MEDIUM/HIGH) at the shutter
 ) {
+    val bearingLabel: String get() = if (bearing < 0) "—" else "${compass8(bearing)} %03d°%s".format(bearing, if (bearingTrue) "T" else "M") +
+        if (!bearingReliable && !bearingEdited) "?" else ""
     val shotLabel: String get() = if (shot > 0) "#" + shotLabel(shotPrefix, shot) else "—"
     /** Any warning, unknown result or a check that could not run → a person should look at it. */
     val needsReview: Boolean
@@ -84,6 +88,7 @@ data class PhotoRecord(
         .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing).put("retakeOf", retakeOf).put("shotPrefix", shotPrefix)
         .put("origin", origin).put("originalName", originalName).put("camera", camera).put("imageSize", imageSize)
         .put("caption", caption).put("photographer", photographer).put("bearingEdited", bearingEdited)
+        .put("bearingTrue", bearingTrue).put("bearingReliable", bearingReliable)
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -100,6 +105,7 @@ data class PhotoRecord(
                 o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1), o.optString("retakeOf"), o.optString("shotPrefix"),
                 o.optString("origin", "phone"), o.optString("originalName"), o.optString("camera"), o.optString("imageSize"),
                 o.optString("caption"), o.optString("photographer"), o.optBoolean("bearingEdited"),
+                o.optBoolean("bearingTrue"), o.optBoolean("bearingReliable", true),
             )
         }
     }

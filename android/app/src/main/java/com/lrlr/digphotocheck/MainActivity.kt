@@ -104,7 +104,7 @@ private fun App(app: DigApp) {
     val prefix = guide.rules.shotPrefix
     val shot = shotOverride ?: app.photos.nextShot(guide.site, records, prefix)
     // Kept running at app level so the direction is already settled when the camera tab comes back from a result.
-    val heading by rememberHeading()
+    val heading by rememberHeading(guide.rules.siteLat, guide.rules.siteLon)
     var camGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val askCam = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camGranted = it }
 
@@ -191,8 +191,9 @@ private fun App(app: DigApp) {
                     shotType = shotType, onShotType = { shotType = it; app.photos.lastShotType = it },
                     last = lastShot, lastFile = lastShot?.let { app.photos.file(it) },
                     newFile = { app.photos.newPhotoFile(guide.site, context, shot, prefix) },
-                    onSaved = { f, bearing ->
-                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing, retakeOf, prefix))
+                    onSaved = { f, h ->
+                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, h.deg, retakeOf, prefix,
+                            bearingTrue = h.trueNorth, bearingReliable = h.reliable))
                         shotOverride = null; retakeOf = ""
                     },
                     onOpen = { openId = it.id },
@@ -212,7 +213,8 @@ private fun App(app: DigApp) {
                 Tab.GUIDE -> GuideScreen(guide, cloud == true, { app.consent.set(guide.site, it) },
                     onUseGenerated = { id, text, s -> app.guides.updateType(id, text, s, "Edited: cloud-generated text for one type (${Ai.CLOUD_MODEL})") },
                     onReset = { app.guides.resetToSample() },
-                    onImport = { json -> app.guides.import(json) })
+                    onImport = { json -> app.guides.import(json) },
+                    onSitePosition = { a, b -> app.guides.setSitePosition(a, b) })
             }
         }
     }

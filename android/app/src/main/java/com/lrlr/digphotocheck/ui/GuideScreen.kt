@@ -66,7 +66,10 @@ fun GuideScreen(
     onUseGenerated: (typeId: String, text: String, sentence: String) -> Unit,
     onReset: () -> Unit,
     onImport: (String) -> String?,
+    onSitePosition: (Double?, Double?) -> Unit = { _, _ -> },
 ) {
+    var posDialog by remember { mutableStateOf(false) }
+    if (posDialog) SitePositionDialog(guide.rules.siteLat, guide.rules.siteLon, onDone = { a, b -> onSitePosition(a, b); posDialog = false }, onCancel = { posDialog = false })
     val ctx = LocalContext.current
     var importMsg by remember { mutableStateOf<String?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -119,6 +122,13 @@ fun GuideScreen(
                                 color = if (n == com.lrlr.digphotocheck.data.Need.REQUIRED) Field.Ink else Field.Steel, modifier = Modifier.width(56.dp))
                         }
                     }
+                }
+                val decl = declinationAt(guide.rules.siteLat, guide.rules.siteLon)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (decl == null) "Bearings: magnetic north (set the site position for true north)"
+                        else "Bearings: true north · site %.4f, %.4f · declination %+.1f°".format(guide.rules.siteLat, guide.rules.siteLon, decl),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    TextButton({ posDialog = true }) { Text("Site position") }
                 }
                 Text("Shot numbers: " + (if (guide.rules.shotPrefix.isBlank()) "0001, 0002…" else "${guide.rules.shotPrefix}-0001, ${guide.rules.shotPrefix}-0002…") +
                     (if (guide.rules.keepHumanRemainsOnDevice) " · Human remains photos stay on this phone" else ""), style = MaterialTheme.typography.bodySmall)
@@ -247,3 +257,24 @@ private fun loadScaled(ctx: android.content.Context, uri: Uri): Bitmap? = runCat
     val s = 1024f / maxOf(b.width, b.height)
     if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true) else b
 }.getOrNull()
+
+@Composable
+private fun SitePositionDialog(lat: Double?, lon: Double?, onDone: (Double?, Double?) -> Unit, onCancel: () -> Unit) {
+    var a by remember { mutableStateOf(lat?.toString() ?: "") }
+    var b by remember { mutableStateOf(lon?.toString() ?: "") }
+    val la = a.toDoubleOrNull()?.takeIf { it in -90.0..90.0 }; val lo = b.toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Site position") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Used only to turn compass bearings into true-north bearings (offline magnetic declination). It is not sent anywhere.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(a, { a = it.trim() }, label = { Text("Latitude (e.g. 37.5665)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(b, { b = it.trim() }, label = { Text("Longitude (e.g. 126.9780)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { Button({ onDone(la, lo) }, enabled = (la != null && lo != null) || (a.isBlank() && b.isBlank())) { Text("Save") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } },
+    )
+}
