@@ -36,6 +36,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.Decision
 import com.lrlr.digphotocheck.data.PhotoRecord
@@ -76,68 +82,90 @@ fun RegisterScreen(
         .sortedWith(compareByDescending<PhotoRecord> { it.shot }.thenByDescending { it.createdAt })
     val groups = shown.groupBy { it.context }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Photo register", style = MaterialTheme.typography.headlineSmall)
-                Text("$site · ${records.size} shots · $review need review" + if (checking > 0) " · $checking checking" else "",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize()) {
+        // Toolbar: site, counts, actions.
+        Column(Modifier.fillMaxWidth().background(Field.Graphite).padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("PHOTO REGISTER", style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.weight(1f))
+                Text("${records.size} shots · $review to review" + if (checking > 0) " · $checking checking" else "", style = Mono.copy(fontSize = 12.sp), color = Color(0xFFB9C0C8))
             }
-            OutlinedButton(onExport, enabled = records.isNotEmpty()) { Text("Export") }
+            Text(site, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C0C8), maxLines = 1)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToolButton("Before moving on", primary = true, onClick = onBeforeMovingOn, modifier = Modifier.weight(1.4f))
+                ToolButton("Import camera", onClick = onImport, modifier = Modifier.weight(1f))
+                ToolButton("Export", onClick = onExport, enabled = records.isNotEmpty(), modifier = Modifier.weight(0.8f))
+            }
         }
-        androidx.compose.material3.Button(onBeforeMovingOn, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Before moving on: check a context") }
-        androidx.compose.material3.TextButton(onImport) { Text("Import photos from a camera (JPEG)…") }
-        importMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it.filter(Char::isDigit).take(5) }, singleLine = true, placeholder = { Text("Shot #") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-            FilterChip(!reviewOnly, { reviewOnly = false }, { Text("All") })
-            FilterChip(reviewOnly, { reviewOnly = true }, { Text("Review ($review)") })
+        importMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it.uppercase().filter { c -> c.isLetterOrDigit() || c == '-' }.take(8) }, singleLine = true,
+                placeholder = { Text("Shot no.") }, textStyle = Mono, shape = RoundedCornerShape(3.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.weight(1f))
+            FilterChip(!reviewOnly, { reviewOnly = false }, { Text("All") }, shape = RoundedCornerShape(3.dp))
+            FilterChip(reviewOnly, { reviewOnly = true }, { Text("To review $review") }, shape = RoundedCornerShape(3.dp))
         }
-        if (shown.isEmpty()) Text(when { query.isNotBlank() -> "No shot matches #$query."; reviewOnly -> "Nothing needs review."; else -> "No photos in the register yet." },
-            modifier = Modifier.padding(top = 24.dp))
+        if (shown.isEmpty()) Text(when { query.isNotBlank() -> "No shot matches $query."; reviewOnly -> "Nothing to review."; else -> "No photos in the register yet." },
+            modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn {
             groups.forEach { (ctx, rows) ->
                 stickyHeader(key = "h-$ctx") {
-                    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Text((if (ctx.isBlank()) "No context" else "Context $ctx") + " · ${rows.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp))
+                    Row(Modifier.fillMaxWidth().background(Color(0xFFDDE0E3)).padding(horizontal = 16.dp, vertical = 5.dp)) {
+                        Text(if (ctx.isBlank()) "NO CONTEXT" else "CTX $ctx", style = Mono.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1f))
+                        Text("${rows.size}", style = Mono.copy(fontSize = 13.sp), color = Field.Steel)
                     }
                 }
-                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shotLabel in duplicates, fileOf(r), labelOf(r.type), linkOf(r)) { onOpen(r) }; HorizontalDivider() }
+                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shotLabel in duplicates, fileOf(r), labelOf(r.type), linkOf(r)) { onOpen(r) }; HorizontalDivider(color = Field.Line) }
             }
         }
+    }
+}
+
+@Composable
+fun ToolButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true) {
+    androidx.compose.material3.Button(onClick, modifier.height(38.dp), enabled = enabled, shape = RoundedCornerShape(3.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = if (primary) Field.Orange else Color(0xFF3A4048), contentColor = Color.White)) {
+        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabel: String, link: String?, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val bmp = rememberPhoto(file, 200)
-        Box(Modifier.size(72.dp).clip(RoundedCornerShape(8.dp))) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        val bmp = rememberPhoto(file, 160)
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFDDE0E3))) {
             bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val status = when {
-                r.state == RecordState.CHECKING -> "Checking…"
-                r.decision == Decision.RETAKE -> "Retaken"
-                r.decision == Decision.KEPT -> "Reviewed"
-                r.notCheckedOnDevice -> "Not checked on device — saved"
-                r.needsReview -> "Needs review"
-                else -> "Looks good"
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(Date(r.createdAt))
+            Row {
+                Text(r.shotLabel.removePrefix("#"), style = Mono.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), modifier = Modifier.width(72.dp))
+                Text(ShotTypes.of(r.shotType).short.uppercase(), style = Mono.copy(fontSize = 13.sp), modifier = Modifier.width(72.dp))
+                Text(if (r.bearing >= 0) "${compass8(r.bearing).padEnd(2)} %03d°".format(r.bearing) else "—", style = Mono.copy(fontSize = 13.sp), modifier = Modifier.width(72.dp))
+                Text(time, style = Mono.copy(fontSize = 13.sp), color = Field.Steel)
             }
-            Text(r.shotLabel + " · ${ShotTypes.of(r.shotType).label}" +
-                if (r.bearing >= 0) " · ${compass8(r.bearing)} ${r.bearing}°" else "", style = MaterialTheme.typography.titleSmall)
-            Text((if (r.origin == "camera") "Camera · " else "") + "${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}" + (if (ShotTypes.checksFind(r.shotType)) " · $findLabel" else "") + " · ${r.fileName}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (r.decision == Decision.RETAKE && link != null) link else status + (link?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (duplicate) StatusChip("Duplicate shot #", CheckStatus.WARN)
-                // Main problem only; the rest is a count (details are on the photo's own screen).
+            val (status, color) = when {
+                r.state == RecordState.CHECKING -> "CHECKING" to Field.Steel
+                r.decision == Decision.RETAKE -> "RETAKEN" to Field.Steel
+                r.decision == Decision.KEPT -> "REVIEWED" to Field.OkFg
+                r.notCheckedOnDevice -> "NOT CHECKED" to Field.UnkFg
+                r.needsReview -> "REVIEW" to Field.WarnFg
+                else -> "OK" to Field.OkFg
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(status, style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = color, modifier = Modifier.align(Alignment.CenterVertically))
+                if (duplicate) StatusChip("Duplicate no.", CheckStatus.WARN)
                 val issues = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
                 if (r.decision == Decision.NONE) issues.firstOrNull()?.let { StatusChip(it.text, it.status) }
-                if (r.decision == Decision.NONE && issues.size > 1) Text("+${issues.size - 1} more", style = MaterialTheme.typography.labelMedium)
+                if (r.decision == Decision.NONE && issues.size > 1) Text("+${issues.size - 1}", style = Mono.copy(fontSize = 12.sp), color = Field.Steel,
+                    modifier = Modifier.align(Alignment.CenterVertically))
             }
+            val meta = listOfNotNull(if (r.origin == "camera") "camera ${r.originalName}" else null,
+                if (ShotTypes.checksFind(r.shotType)) findLabel else null, link).joinToString(" · ")
+            if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = Field.Steel, maxLines = 1)
         }
     }
 }

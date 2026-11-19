@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,23 +65,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as DigApp
-        setContent { AppTheme { App(app) } }
+        setContent { com.lrlr.digphotocheck.ui.InSituTheme { App(app) } }
     }
 }
 
-@Composable
-private fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
-}
 
-private enum class Tab(val label: String) { CAPTURE("Camera"), TODAY("Register"), GUIDE("Guide & settings") }
+private enum class Tab(val label: String) { CAPTURE("Camera"), TODAY("Register"), GUIDE("Site & settings") }
 
 @Composable
 private fun App(app: DigApp) {
@@ -123,7 +113,7 @@ private fun App(app: DigApp) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Allow cloud checks for this site?") },
-            text = { Text("Site: ${guide.site}\n\n$CLOUD_EXPLAIN\n\nYou can change this later in Guide & settings.") },
+            text = { Text("Site: ${guide.site}\n\n$CLOUD_EXPLAIN\n\nYou can change this later in Site & settings.") },
             confirmButton = { Button({ app.consent.set(guide.site, true) }) { Text("Allow cloud") } },
             dismissButton = { TextButton({ app.consent.set(guide.site, false) }) { Text("Phone only") } },
         )
@@ -132,8 +122,8 @@ private fun App(app: DigApp) {
     val open = openId?.let { id -> records.firstOrNull { it.id == id } }
     if (open != null) {
         BackHandler { openId = null }
-        Scaffold { pad ->
-            Box(Modifier.padding(pad)) {
+        Scaffold(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, contentColor = MaterialTheme.colorScheme.onBackground) { pad ->
+            Box(Modifier.padding(pad).background(MaterialTheme.colorScheme.background)) {
                 ResultScreen(open, app.photos.file(open), guide.type(open.type).label, linkOf(open),
                     onEditLine = { c, p, b -> app.photos.photographer = p; app.photos.editLine(open.id, c, p, b) },
                     onRetake = {
@@ -150,7 +140,7 @@ private fun App(app: DigApp) {
     if (openId != null) { CenteredBox { CircularProgressIndicator() }; return } // record is being added
     if (beforeMovingOn) {
         BackHandler { beforeMovingOn = false }
-        Scaffold { pad -> Box(Modifier.padding(pad)) {
+        Scaffold(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, contentColor = MaterialTheme.colorScheme.onBackground) { pad -> Box(Modifier.padding(pad).background(MaterialTheme.colorScheme.background)) {
             com.lrlr.digphotocheck.ui.BeforeMovingOnScreen(records.filter { it.site == guide.site }, context,
                 onOpen = { openId = it.id }, onClose = { beforeMovingOn = false })
         } }
@@ -159,16 +149,34 @@ private fun App(app: DigApp) {
 
     val siteRecords = records.filter { it.site == guide.site }
     val lastShot = siteRecords.maxByOrNull { it.createdAt }
-    Scaffold(bottomBar = {
-        NavigationBar {
+    // Camera tab is a dark instrument screen (light status-bar icons); the rest is paper.
+    val activity = ctx as ComponentActivity
+    androidx.compose.runtime.LaunchedEffect(tab) {
+        val dark = tab == Tab.CAPTURE
+        activity.enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+    }
+    Scaffold(containerColor = if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.Black else com.lrlr.digphotocheck.ui.Field.Graphite,
+        contentColor = if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onBackground, bottomBar = {
+        NavigationBar(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, tonalElevation = 0.dp) {
             Tab.entries.forEach { t ->
-                NavigationBarItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) }, icon = {
-                    Icon(when (t) { Tab.CAPTURE -> Icons.Filled.Star; Tab.TODAY -> Icons.AutoMirrored.Filled.List; Tab.GUIDE -> Icons.Filled.Settings }, null)
-                })
+                NavigationBarItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) },
+                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        selectedIconColor = androidx.compose.ui.graphics.Color.White, selectedTextColor = com.lrlr.digphotocheck.ui.Field.Orange,
+                        indicatorColor = com.lrlr.digphotocheck.ui.Field.Orange,
+                        unselectedIconColor = androidx.compose.ui.graphics.Color(0xFFB9C0C8), unselectedTextColor = androidx.compose.ui.graphics.Color(0xFFB9C0C8)),
+                    icon = {
+                        when (t) {
+                            Tab.CAPTURE -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_tab_camera), null)
+                            Tab.TODAY -> Icon(Icons.AutoMirrored.Filled.List, null)
+                            Tab.GUIDE -> Icon(Icons.Filled.Settings, null)
+                        }
+                    })
             }
         }
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.padding(pad).fillMaxSize().background(if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background)) {
             when (tab) {
                 Tab.CAPTURE -> if (!camGranted) CenteredBox {
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

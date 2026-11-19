@@ -89,7 +89,7 @@ fun BeforeMovingOnScreen(siteRecords: List<PhotoRecord>, currentContext: String,
             contexts.forEach { c -> FilterChip(c == ctx, { ctx = c }, { Text(c) }) }
         }
         val n = siteRecords.count { it.context == ctx }
-        Surface(color = if (blocking == 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+        Surface(color = if (blocking == 0) Field.OkBg else Field.WarnBg, shape = RoundedCornerShape(4.dp)) {
             Text(
                 if (n == 0) "No photos in context ${ctx.ifBlank { "—" }} yet."
                 else if (blocking == 0) "Context $ctx: $n photos, nothing left to fix." + if (items.isNotEmpty()) " ${items.size} note(s) below." else ""

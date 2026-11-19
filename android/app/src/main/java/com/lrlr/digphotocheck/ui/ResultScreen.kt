@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,7 +53,7 @@ fun nextAction(r: PhotoRecord): String? {
     fun warn(k: String) = c[k]?.status == CheckStatus.WARN
     return when {
         r.notCheckedOnDevice -> "Not checked on this phone. The photo is saved; look at it yourself before moving on."
-        warn("board") -> "ID board doesn't match the context (${r.context}). Fix the board or the register line, then retake."
+        c["board"]?.text?.startsWith("Board reads") == true -> "ID board doesn't match the context (${r.context}). Fix the board or the register line, then retake."
         c["frame"]?.text == "Possibly cut off" -> "A find may be cut off. Step back or re-centre and retake."
         c["board"]?.text == "ID board not read" -> "ID board not read. Put the board (site code and context) in view, facing the camera, and retake."
         warn("scale") -> "Scale not confirmed. Put a scale or ranging rod in view and retake if there isn't one."
@@ -85,7 +86,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             },
             style = MaterialTheme.typography.headlineSmall,
         )
-        if (action != null) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+        if (action != null) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(4.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Field.WarnFg.copy(alpha = 0.4f))) {
             Text(action, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
         }
         Text((if (r.shot > 0) "${r.shotLabel} · " else "") + "${ShotTypes.of(r.shotType).label} · Ctx ${r.context.ifBlank { "—" }}" +
@@ -102,7 +103,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             style = MaterialTheme.typography.bodySmall)
         TextButton({ edit = true }) { Text("Edit register line (caption, photographer, direction)") }
         val ratio = bmp?.let { it.width.toFloat() / it.height } ?: (3f / 4f)
-        Box(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally).aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(12.dp)).background(Color.Black)) {
+        Box(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally).aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(2.dp)).background(Color.Black)) {
             bmp?.let { Image(it.asImageBitmap(), "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
             if (bmp != null && ShotTypes.checksFind(r.shotType)) SafeFrameOverlay(findBoxes = r.findBoxes, scaleBox = r.scaleBox)
         }
@@ -129,8 +130,8 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
         if (r.decision != Decision.NONE) Text(if (r.decision == Decision.KEPT) "Marked reviewed" else "Retake taken (this original is kept)", style = MaterialTheme.typography.labelMedium)
     }
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(onRetake, Modifier.weight(1f)) { Text("Retake") }
-        Button(onKeep, Modifier.weight(1f)) { Text(if (action == null) "Done" else "Mark reviewed") }
+        OutlinedButton(onRetake, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(3.dp)) { Text("Retake") }
+        Button(onKeep, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(3.dp)) { Text(if (action == null) "Done" else "Mark reviewed") }
     }
     }
 }

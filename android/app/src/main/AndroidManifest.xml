@@ -6,6 +6,7 @@
     <application
         android:name=".DigApp"
         android:label="In Situ"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"

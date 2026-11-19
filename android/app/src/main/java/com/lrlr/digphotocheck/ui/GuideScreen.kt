@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.width
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.ondevice.DownloadStatus
 import com.google.firebase.ai.ondevice.FirebaseAIOnDevice
@@ -73,8 +75,8 @@ fun GuideScreen(
             .getOrElse { "Could not read the file: ${it.message}" }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Site guide", style = MaterialTheme.typography.headlineSmall)
-        Card(Modifier.fillMaxWidth()) {
+        Text("SITE GUIDE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Field.Card)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(guide.site, style = MaterialTheme.typography.titleMedium)
                 Text(guide.source, style = MaterialTheme.typography.bodySmall)
@@ -98,23 +100,33 @@ fun GuideScreen(
             }
         }
 
-        Card(Modifier.fillMaxWidth()) {
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Field.Card)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Project photo rules", style = MaterialTheme.typography.titleSmall)
                 Text("What must be in frame for each shot type. Set on In Situ Desk and carried in guide.json.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text("", modifier = Modifier.weight(1f))
+                    listOf("SCALE", "BOARD", "NORTH").forEach { Text(it, style = Mono.copy(fontSize = 11.sp), color = Field.Steel, modifier = Modifier.width(56.dp)) }
+                }
                 com.lrlr.digphotocheck.data.ShotTypes.all.forEach { st ->
                     val r = guide.rules.rule(st.id)
-                    fun n(x: com.lrlr.digphotocheck.data.Need) = x.name.lowercase()
-                    Text("${st.label}: scale ${n(r.scale)} · board ${n(r.board)} · north ${n(r.north)}", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.padding(vertical = 2.dp)) {
+                        Text(st.short.uppercase(), style = Mono.copy(fontSize = 13.sp), modifier = Modifier.weight(1f))
+                        listOf(r.scale, r.board, r.north).forEach { n ->
+                            Text(when (n) { com.lrlr.digphotocheck.data.Need.REQUIRED -> "REQ"; com.lrlr.digphotocheck.data.Need.OPTIONAL -> "opt"; else -> "—" },
+                                style = Mono.copy(fontSize = 13.sp, fontWeight = if (n == com.lrlr.digphotocheck.data.Need.REQUIRED) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal),
+                                color = if (n == com.lrlr.digphotocheck.data.Need.REQUIRED) Field.Ink else Field.Steel, modifier = Modifier.width(56.dp))
+                        }
+                    }
                 }
                 Text("Shot numbers: " + (if (guide.rules.shotPrefix.isBlank()) "0001, 0002…" else "${guide.rules.shotPrefix}-0001, ${guide.rules.shotPrefix}-0002…") +
                     (if (guide.rules.keepHumanRemainsOnDevice) " · Human remains photos stay on this phone" else ""), style = MaterialTheme.typography.bodySmall)
             }
         }
 
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        Card(Modifier.fillMaxWidth()) {
+        Text("CLOUD", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Field.Card)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Allow cloud checks for this site", style = MaterialTheme.typography.titleSmall)
@@ -123,8 +135,12 @@ fun GuideScreen(
                 Switch(cloudAllowed, onCloud, Modifier.padding(start = 12.dp))
             }
         }
-        DeviceCard()
-        GenerateCard(guide, onUseGenerated)
+        var more by remember { mutableStateOf(false) }
+        TextButton({ more = !more }) { Text(if (more) "Hide diagnostics and tools" else "Diagnostics and tools…") }
+        if (more) {
+            DeviceCard()
+            GenerateCard(guide, onUseGenerated)
+        }
     }
 }
 
@@ -139,7 +155,7 @@ private fun DeviceCard() {
         status = runCatching { name(FirebaseAIOnDevice.checkStatus()) }.getOrElse { "error: ${it.message}" }
         model = runCatching { Ai.model(InferenceMode.ONLY_ON_DEVICE).onDeviceExtension?.getModelName() ?: "" }.getOrElse { "" }
     }
-    Card(Modifier.fillMaxWidth()) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Field.Card)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("On-device model", style = MaterialTheme.typography.titleSmall)
             Text("Gemini Nano: $status" + if (model.isNotEmpty()) " ($model)" else "", style = MaterialTheme.typography.bodySmall)
@@ -184,7 +200,7 @@ private fun GenerateCard(guide: SiteGuide, onUse: (String, String, String) -> Un
     var result by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { uris = it }
 
-    Card(Modifier.fillMaxWidth()) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp), colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Field.Card)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Make a guide from reference photos (cloud, before going to the field)", style = MaterialTheme.typography.titleSmall)
             Text("Pick 2–6 reference photos of one record type. They are sent to Google's cloud model only after you confirm.",

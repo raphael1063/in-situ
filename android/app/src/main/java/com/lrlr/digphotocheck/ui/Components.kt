@@ -41,28 +41,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Status chip: icon + text, so meaning never depends on colour alone. */
+/** Status tag: small square tag with icon + text, so meaning never depends on colour alone. */
 @Composable
 fun StatusChip(text: String, status: CheckStatus, modifier: Modifier = Modifier, sub: String? = null) {
     val (bg, fg) = when (status) {
-        CheckStatus.OK -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        CheckStatus.WARN -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        CheckStatus.UNKNOWN -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-        CheckStatus.RUNNING -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        CheckStatus.OK -> Field.OkBg to Field.OkFg
+        CheckStatus.WARN -> Field.WarnBg to Field.WarnFg
+        CheckStatus.UNKNOWN -> Field.UnkBg to Field.UnkFg
+        CheckStatus.RUNNING -> Color(0xFFE6E8EA) to Field.Steel
     }
     val statusWord = when (status) { CheckStatus.OK -> "OK"; CheckStatus.WARN -> "Warning"; CheckStatus.UNKNOWN -> "Needs review"; CheckStatus.RUNNING -> "Checking" }
-    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(8.dp),
+    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(3.dp), border = androidx.compose.foundation.BorderStroke(1.dp, fg.copy(alpha = 0.35f)),
         modifier = modifier.semantics(mergeDescendants = true) { contentDescription = "$statusWord: $text" + (sub?.let { ", $it" } ?: "") }) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             when (status) {
-                CheckStatus.RUNNING -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = fg)
-                CheckStatus.OK -> Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp))
-                CheckStatus.WARN -> Icon(Icons.Filled.Warning, null, Modifier.size(18.dp))
-                CheckStatus.UNKNOWN -> Icon(Icons.Filled.Info, null, Modifier.size(18.dp))
+                CheckStatus.RUNNING -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = fg)
+                CheckStatus.OK -> Icon(Icons.Filled.CheckCircle, null, Modifier.size(14.dp))
+                CheckStatus.WARN -> Icon(Icons.Filled.Warning, null, Modifier.size(14.dp))
+                CheckStatus.UNKNOWN -> Icon(Icons.Filled.Info, null, Modifier.size(14.dp))
             }
-            Spacer(Modifier.width(6.dp))
-            Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
-            if (sub != null) { Spacer(Modifier.width(6.dp)); Text(sub, style = MaterialTheme.typography.labelSmall) }
+            Spacer(Modifier.width(4.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f, fill = false), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (sub != null) { Spacer(Modifier.width(4.dp)); Text(sub, style = MaterialTheme.typography.labelSmall) }
         }
     }
 }

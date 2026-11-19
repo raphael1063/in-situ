@@ -71,6 +71,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.KeyboardType
 import com.lrlr.digphotocheck.data.ShotTypes
 import com.lrlr.digphotocheck.data.compass8
@@ -143,13 +144,17 @@ fun CaptureScreen(
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { editLine = true }
                 .padding(horizontal = 6.dp, vertical = 4.dp)
                 .semantics(mergeDescendants = true) { contentDescription = "Context ${context.ifBlank { "not set" }}, shot $shot. Change." }) {
-                Text("#" + shotLabel(shotPrefix, shot) + (if (shotUsed(shot)) " ⚠ used" else "") + " · Ctx ${context.ifBlank { "—" }}",
-                    color = onDark, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(shotLabel(shotPrefix, shot), color = if (shotUsed(shot)) Field.Orange else onDark, style = Mono.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold))
+                    Text("  ${context.ifBlank { "no context" }}", color = onDark, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (shotUsed(shot)) Text("  NO. USED", color = Field.Orange, style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold))
+                }
                 Text(guide.site, color = onDark.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
-            Text(if (heading >= 0) "${compass8(heading)} $heading°" else "No compass", color = onDark, style = MaterialTheme.typography.labelLarge,
+            Text(if (heading >= 0) "${compass8(heading)} %03d°".format(heading) else "NO COMPASS", color = onDark, style = Mono.copy(fontSize = 13.sp),
                 modifier = Modifier.semantics { contentDescription = if (heading >= 0) "Facing ${compass8(heading)}, $heading degrees" else "No compass" })
-            AssistChip(onClick = onCloudChip, label = { Text(if (cloudAllowed) "Cloud: on" else "Cloud: off", color = onDark) },
+            AssistChip(onClick = onCloudChip, label = { Text(if (cloudAllowed) "CLOUD ON" else "CLOUD OFF", color = if (cloudAllowed) onDark else Field.Orange, style = Mono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold)) },
+                shape = RoundedCornerShape(3.dp),
                 modifier = Modifier.semantics { contentDescription = if (cloudAllowed) "Cloud checks on for this site. Change in Settings." else "Cloud checks off for this site. Change in Settings." })
         }
 
@@ -176,7 +181,7 @@ fun CaptureScreen(
             horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             ShotTypes.all.forEach { t ->
                 val sel = t.id == shotType
-                Text(t.short.uppercase(), color = if (sel) Color(0xFFFFD54F) else onDark.copy(alpha = 0.75f),
+                Text(t.short.uppercase(), color = if (sel) Field.Orange else onDark.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
                     modifier = Modifier.clickable(role = Role.Tab) { onShotType(t.id) }.padding(vertical = 4.dp)
                         .semantics { contentDescription = t.label + if (sel) ", selected" else "" })
