@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.plus
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Info
@@ -157,22 +163,36 @@ private fun App(app: DigApp) {
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
     }
-    Scaffold(containerColor = if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.Black else com.lrlr.digphotocheck.ui.Field.Graphite,
+    // Landscape: tabs move to a side rail so the viewfinder keeps the full height.
+    val landscapeNav = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val navIcon: @Composable (Tab) -> Unit = { t ->
+        when (t) {
+            Tab.CAPTURE -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_tab_camera), null)
+            Tab.TODAY -> Icon(Icons.AutoMirrored.Filled.List, null)
+            Tab.GUIDE -> Icon(Icons.Filled.Settings, null)
+        }
+    }
+    val muted = androidx.compose.ui.graphics.Color(0xFFB9C0C8)
+    Row(Modifier.fillMaxSize().background(com.lrlr.digphotocheck.ui.Field.Graphite)) {
+    if (landscapeNav) androidx.compose.material3.NavigationRail(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite,
+        modifier = Modifier.fillMaxHeight().windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(
+            androidx.compose.foundation.layout.WindowInsetsSides.Start + androidx.compose.foundation.layout.WindowInsetsSides.Vertical))) {
+        Tab.entries.forEach { t ->
+            androidx.compose.material3.NavigationRailItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) }, icon = { navIcon(t) },
+                colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
+                    selectedIconColor = androidx.compose.ui.graphics.Color.White, selectedTextColor = com.lrlr.digphotocheck.ui.Field.Orange,
+                    indicatorColor = com.lrlr.digphotocheck.ui.Field.Orange, unselectedIconColor = muted, unselectedTextColor = muted))
+        }
+    }
+    Scaffold(modifier = Modifier.weight(1f), containerColor = if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.Black else com.lrlr.digphotocheck.ui.Field.Graphite,
         contentColor = if (tab == Tab.CAPTURE) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onBackground, bottomBar = {
-        NavigationBar(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, tonalElevation = 0.dp) {
+        if (!landscapeNav) NavigationBar(containerColor = com.lrlr.digphotocheck.ui.Field.Graphite, tonalElevation = 0.dp) {
             Tab.entries.forEach { t ->
                 NavigationBarItem(selected = tab == t, onClick = { tab = t }, label = { Text(t.label) },
                     colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                         selectedIconColor = androidx.compose.ui.graphics.Color.White, selectedTextColor = com.lrlr.digphotocheck.ui.Field.Orange,
-                        indicatorColor = com.lrlr.digphotocheck.ui.Field.Orange,
-                        unselectedIconColor = androidx.compose.ui.graphics.Color(0xFFB9C0C8), unselectedTextColor = androidx.compose.ui.graphics.Color(0xFFB9C0C8)),
-                    icon = {
-                        when (t) {
-                            Tab.CAPTURE -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_tab_camera), null)
-                            Tab.TODAY -> Icon(Icons.AutoMirrored.Filled.List, null)
-                            Tab.GUIDE -> Icon(Icons.Filled.Settings, null)
-                        }
-                    })
+                        indicatorColor = com.lrlr.digphotocheck.ui.Field.Orange, unselectedIconColor = muted, unselectedTextColor = muted),
+                    icon = { navIcon(t) })
             }
         }
     }) { pad ->
@@ -217,6 +237,7 @@ private fun App(app: DigApp) {
                     onSitePosition = { a, b -> app.guides.setSitePosition(a, b) })
             }
         }
+    }
     }
 }
 

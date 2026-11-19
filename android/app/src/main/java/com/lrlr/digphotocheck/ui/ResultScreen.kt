@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -76,7 +77,18 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
     var edit by rememberSaveable(r.id) { mutableStateOf(false) }
     if (edit) LineEditDialog(r, onDone = { c, p, b -> onEditLine(c, p, b); edit = false }, onCancel = { edit = false })
     val action = nextAction(r)
-    Column(Modifier.fillMaxSize()) {
+    // Wide windows (landscape, unfolded foldables, tablets): photo on the left, findings and actions on the right.
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    val photo: @Composable (Modifier) -> Unit = { mod ->
+        val ratio = bmp?.let { it.width.toFloat() / it.height } ?: (3f / 4f)
+        Box(mod.aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(2.dp)).background(Color.Black)) {
+            bmp?.let { Image(it.asImageBitmap(), "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
+            if (bmp != null && ShotTypes.checksFind(r.shotType)) SafeFrameOverlay(findBoxes = r.findBoxes, scaleBox = r.scaleBox)
+        }
+    }
+    Row(Modifier.fillMaxSize()) {
+    if (wide) Box(Modifier.weight(1.1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) { photo(Modifier) }
+    Column(Modifier.weight(1f).fillMaxHeight()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             when {
@@ -103,11 +115,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
             r.caption.takeIf { it.isNotBlank() }).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall)
         TextButton({ edit = true }) { Text("Edit register line (caption, photographer, direction)") }
-        val ratio = bmp?.let { it.width.toFloat() / it.height } ?: (3f / 4f)
-        Box(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally).aspectRatio(ratio, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(2.dp)).background(Color.Black)) {
-            bmp?.let { Image(it.asImageBitmap(), "Saved photo", contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize()) }
-            if (bmp != null && ShotTypes.checksFind(r.shotType)) SafeFrameOverlay(findBoxes = r.findBoxes, scaleBox = r.scaleBox)
-        }
+        if (!wide) photo(Modifier.heightIn(max = 240.dp).align(Alignment.CenterHorizontally))
         val checks = r.checks.sortedBy { ORDER.indexOf(it.key) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             checks.forEach { c -> StatusChip(c.text, c.status) }
@@ -133,6 +141,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onRetake, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(3.dp)) { Text("Retake") }
         Button(onKeep, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(3.dp)) { Text(if (action == null) "Done" else "Mark reviewed") }
+    }
     }
     }
 }

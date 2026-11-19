@@ -162,7 +162,7 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
     }
 
     private fun notChecked(key: String, title: String, o: Hybrid.Outcome.NotChecked) = CheckResult(
-        key, title, CheckStatus.UNKNOWN, "Not checked on device — saved",
+        key, title, CheckStatus.UNKNOWN, "$title: not checked on device",
         o.reason + if (cloudAllowed) "" else ". Cloud checks are off for this site, so the photo was only saved. Review it by hand.",
         CheckSource.NONE, o.ms,
     )

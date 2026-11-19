@@ -46,10 +46,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -111,7 +116,12 @@ fun CaptureScreen(
     val analyzer = remember { LiveAnalyzer() }
     val hints by analyzer.hints.collectAsStateWithLifecycle()
     val selector = remember { ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build() }
-    val capture = remember { ImageCapture.Builder().setResolutionSelector(selector).setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
+    // Display rotation at composition time: the activity is recreated on rotation, so use cases are rebuilt for the
+    // new orientation and the saved JPEG and the preview keep the same upright framing (safe frame = saved frame).
+    @Suppress("DEPRECATION")
+    val rotation = remember { (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val capture = remember { ImageCapture.Builder().setResolutionSelector(selector).setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setTargetRotation(rotation).build() }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var editLine by remember { mutableStateOf(context.isBlank()) }
@@ -122,8 +132,8 @@ fun CaptureScreen(
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             val provider = future.get()
-            val preview = Preview.Builder().setResolutionSelector(selector).build().also { it.surfaceProvider = previewView.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setResolutionSelector(selector)
+            val preview = Preview.Builder().setResolutionSelector(selector).setTargetRotation(rotation).build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val analysis = ImageAnalysis.Builder().setResolutionSelector(selector).setTargetRotation(rotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build().also { it.setAnalyzer(exec, analyzer) }
             runCatching {
                 provider.unbindAll()
@@ -137,7 +147,7 @@ fun CaptureScreen(
         onCancel = if (context.isBlank()) null else ({ editLine = false }))
 
     val onDark = Color.White
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    val hud: @Composable () -> Unit = {
         // Register line for the next shot (tap to change context or shot number).
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,9 +172,11 @@ fun CaptureScreen(
                 shape = RoundedCornerShape(3.dp),
                 modifier = Modifier.semantics { contentDescription = if (cloudAllowed) "Cloud checks on for this site. Change in Settings." else "Cloud checks off for this site. Change in Settings." })
         }
-
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.aspectRatio(3f / 4f, matchHeightConstraintsFirst = true)) {
+    }
+    val viewfinder: @Composable (Modifier) -> Unit = { mod ->
+        Box(mod.clipToBounds(), contentAlignment = Alignment.Center) {
+            // Fit the 4:3 frame inside the available area (whichever side limits it) and never draw outside it.
+            Box(Modifier.aspectRatio(if (landscape) 4f / 3f else 3f / 4f).clipToBounds()) {
                 AndroidView({ previewView }, Modifier.matchParentSize())
                 val findShot = ShotTypes.checksFind(shotType)
                 if (findShot) SafeFrameOverlay()
@@ -181,34 +193,55 @@ fun CaptureScreen(
                 error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp)) }
             }
         }
+    }
+    val modeItem: @Composable (com.lrlr.digphotocheck.data.ShotTypes.Shot) -> Unit = { t ->
+        val sel = t.id == shotType
+        Text(t.short.uppercase(), color = if (sel) Field.Orange else onDark.copy(alpha = 0.75f),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
+            modifier = Modifier.clickable(role = Role.Tab) { onShotType(t.id) }.padding(vertical = 4.dp)
+                .semantics { contentDescription = t.label + if (sel) ", selected" else "" })
+    }
+    val shutter: @Composable () -> Unit = {
+        Surface(
+            shape = CircleShape, color = Color.White, border = BorderStroke(4.dp, Color(0xFF9E9E9E)),
+            modifier = Modifier.size(76.dp).semantics { contentDescription = "Take photo" }.clickable(enabled = !busy, role = Role.Button) {
+                busy = true
+                val bearing = heading // circular mean of the last second before the shutter
+                val f = newFile()
+                capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(ctx),
+                    object : ImageCapture.OnImageSavedCallback {
+                        override fun onImageSaved(output: ImageCapture.OutputFileResults) { busy = false; onSaved(f, bearing) }
+                        override fun onError(e: ImageCaptureException) { busy = false; error = "Photo not saved: ${e.message}" }
+                    })
+            },
+        ) {}
+    }
 
-        // Shot types as camera "modes".
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            ShotTypes.all.forEach { t ->
-                val sel = t.id == shotType
-                Text(t.short.uppercase(), color = if (sel) Field.Orange else onDark.copy(alpha = 0.75f),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal),
-                    modifier = Modifier.clickable(role = Role.Tab) { onShotType(t.id) }.padding(vertical = 4.dp)
-                        .semantics { contentDescription = t.label + if (sel) ", selected" else "" })
+    if (landscape) {
+        // Landscape: viewfinder on the left, controls in a column on the right (like the phone's own camera).
+        Row(Modifier.fillMaxSize().background(Color.Black)) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                hud()
+                viewfinder(Modifier.weight(1f).fillMaxWidth())
+            }
+            Column(Modifier.width(150.dp).fillMaxHeight().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) { ShotTypes.all.forEach { modeItem(it) } }
+                shutter()
+                if (ShotTypes.checksFind(shotType)) FindTypeButton(guide, typeId, onType)
+                LastThumb(last, lastFile, onOpen)
             }
         }
-
+    } else Column(Modifier.fillMaxSize().background(Color.Black)) {
+        hud()
+        viewfinder(Modifier.weight(1f).fillMaxWidth())
+        // Shot types as camera "modes".
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp)) { ShotTypes.all.forEach { modeItem(it) } }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { LastThumb(last, lastFile, onOpen) }
-            Surface(
-                shape = CircleShape, color = Color.White, border = BorderStroke(4.dp, Color(0xFF9E9E9E)),
-                modifier = Modifier.size(76.dp).semantics { contentDescription = "Take photo" }.clickable(enabled = !busy, role = Role.Button) {
-                    busy = true
-                    val bearing = heading // circular mean of the last second before the shutter
-                    val f = newFile()
-                    capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(ctx),
-                        object : ImageCapture.OnImageSavedCallback {
-                            override fun onImageSaved(output: ImageCapture.OutputFileResults) { busy = false; onSaved(f, bearing) }
-                            override fun onError(e: ImageCaptureException) { busy = false; error = "Photo not saved: ${e.message}" }
-                        })
-                },
-            ) {}
+            shutter()
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (ShotTypes.checksFind(shotType)) FindTypeButton(guide, typeId, onType) }
         }
     }
