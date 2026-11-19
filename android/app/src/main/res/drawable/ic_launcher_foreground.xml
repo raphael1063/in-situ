@@ -1,7 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- north arrow -->
-    <path android:fillColor="#E2580B" android:pathData="M54,26 L66,50 L57.5,50 L57.5,64 L50.5,64 L50.5,50 L42,50 Z"/>
-    <!-- scale bar: alternating blocks -->
-    <path android:fillColor="#FFFFFF" android:pathData="M34,70h8v8h-8z M50,70h8v8h-8z M66,70h8v8h-8z"/>
-    <path android:fillColor="#F3F4F2" android:strokeColor="#FFFFFF" android:strokeWidth="1.5" android:fillAlpha="0" android:pathData="M34,70h40v8h-40z"/>
+    <!-- Viewfinder corners (white), inside the 66 dp safe zone -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,30h13v4.5h-8.5v8.5h-4.5z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M78,30h-13v4.5h8.5v8.5h4.5z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M30,78h13v-4.5h-8.5v-8.5h-4.5z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M78,78h-13v-4.5h8.5v-8.5h4.5z"/>
+    <!-- North arrow (safety orange) -->
+    <path android:fillColor="#E2580B" android:pathData="M54,37 L65,52 L58,52 L58,70 L50,70 L50,52 L43,52 Z"/>
 </vector>
