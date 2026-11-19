@@ -119,7 +119,7 @@ object BoardReader {
         lines.firstOrNull { exp.isNotEmpty() && norm(it).contains(exp) }?.let { return Verdict.MATCH to it }
         lines.firstOrNull { num.length >= 3 && it.filter(Char::isDigit).contains(num) }?.let { return Verdict.MATCH to it }
         // 2. The context's label word (fuzzy: "Locws", "LOcUs") followed by a number, also across a line break.
-        val seen = mutableListOf<Pair<String, String>>() // number, line
+        val seen = mutableListOf<Triple<String, String, Boolean>>() // number, line, written with real digits only
         lines.forEachIndexed { li, l ->
             val toks = l.replace("#", " # ").split(Regex("""[\s#:.,]+""")).filter { it.isNotEmpty() }
             toks.forEachIndexed { i, t ->
@@ -127,13 +127,15 @@ object BoardReader {
                 if (word.isNotEmpty() && w.length >= 2 && editDistance(w.take(word.length), word) <= maxOf(1, word.length / 3)) {
                     val rest = t.drop(w.length)
                     val next = toks.getOrNull(i + 1) ?: lines.getOrNull(li + 1)?.trim()?.split(Regex("""\s+"""))?.firstOrNull().orEmpty()
-                    (if (rest.isNotEmpty()) numTok(rest) else numTok(next))?.let { seen += it to l }
+                    val raw = if (rest.isNotEmpty()) rest else next
+                    numTok(raw)?.let { seen += Triple(it, l, raw.trim('.', ',', ':', ';', '#', '(', ')', '[', ']').all(Char::isDigit)) }
                 }
             }
         }
         seen.firstOrNull { it.first == num }?.let { return Verdict.MATCH to it.second }
         fun dropped(a: String, b: String): Boolean { var k = 0; for (c in b) if (k < a.length && a[k] == c) k++; return a.length < b.length && k == a.length }
-        if (num.isNotEmpty()) seen.firstOrNull { !dropped(it.first, num) }?.let { return Verdict.MISMATCH to it.second }
+        // Only a number written in real digits can contradict the context; "4o" or "|L" may be a misread.
+        if (num.isNotEmpty()) seen.firstOrNull { it.third && !dropped(it.first, num) }?.let { return Verdict.MISMATCH to it.second }
         // 3. A long numeric context: a number of the same length one or two digits off is a conflict (30884 vs 30894).
         if (num.length >= 4) for (l in lines) {
             val fixed = Regex("""[0-9A-Za-z|]+""").replace(l.replace(",", "")) { r -> if (r.value.count(Char::isDigit) >= 2) numTok(r.value) ?: r.value else r.value }

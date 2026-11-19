@@ -42,7 +42,8 @@ enum class Framing(val text: String, val status: CheckStatus) {
     OK("Margin OK", CheckStatus.OK),
     ADD_MARGIN("Add margin", CheckStatus.WARN),
     CUT("Possibly cut off", CheckStatus.WARN),
-    UNCLEAR("Framing unclear", CheckStatus.UNKNOWN);
+    // Nano gave no usable boxes. On 40 well-taken archive photos this happened 16 times, so it is not shown as a warning.
+    UNCLEAR("Framing not judged", CheckStatus.OK);
 
     companion object {
         const val SAFE = 50      // 5% of 1000

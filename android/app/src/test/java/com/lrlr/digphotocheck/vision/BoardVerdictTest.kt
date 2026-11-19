@@ -22,3 +22,11 @@ class BoardVerdictTest {
     }
     @Test fun nothing() = assertEquals(Verdict.NOTHING, v("Locus 7"))
 }
+
+class BoardVerdictLookalikeTest {
+    private fun v(ctx: String, vararg lines: String) = BoardReader.verdict(lines.toList(), ctx).first
+    @Test fun lookalikeLettersAreNotAConflict() {
+        assertEquals(Verdict.NOT_SEEN, v("Locus 46", "20 Julų 203", "LOcUs4o"))
+        assertEquals(Verdict.NOT_SEEN, v("Locus 7", "LocUsDETA|L PHOT"))
+    }
+}
