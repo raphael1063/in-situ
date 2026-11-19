@@ -99,9 +99,10 @@ private fun App(app: DigApp) {
     fun linkOf(r: com.lrlr.digphotocheck.data.PhotoRecord): String? {
         val orig = records.firstOrNull { it.id == r.retakeOf }
         val newer = records.firstOrNull { it.retakeOf == r.id }
-        return orig?.let { "Retake of #%04d".format(it.shot) } ?: newer?.let { "Retaken as #%04d".format(it.shot) }
+        return orig?.let { "Retake of ${it.shotLabel}" } ?: newer?.let { "Retaken as ${it.shotLabel}" }
     }
-    val shot = shotOverride ?: app.photos.nextShot(guide.site, records)
+    val prefix = guide.rules.shotPrefix
+    val shot = shotOverride ?: app.photos.nextShot(guide.site, records, prefix)
     // Kept running at app level so the direction is already settled when the camera tab comes back from a result.
     val heading by rememberHeading()
     var camGranted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
@@ -158,13 +159,13 @@ private fun App(app: DigApp) {
                     }
                 } else CaptureScreen(
                     guide = guide, cloudAllowed = cloud == true, typeId = typeId, onType = { typeId = it },
-                    context = context, shot = shot, shotUsed = { n -> siteRecords.any { it.shot == n } },
-                    onRegisterLine = { c, n -> context = c; app.photos.lastContext = c; shotOverride = n.takeIf { it != app.photos.nextShot(guide.site, records) } },
+                    context = context, shot = shot, shotUsed = { n -> siteRecords.any { it.shot == n && it.shotPrefix == prefix } }, shotPrefix = prefix,
+                    onRegisterLine = { c, n -> context = c; app.photos.lastContext = c; shotOverride = n.takeIf { it != app.photos.nextShot(guide.site, records, prefix) } },
                     shotType = shotType, onShotType = { shotType = it; app.photos.lastShotType = it },
                     last = lastShot, lastFile = lastShot?.let { app.photos.file(it) },
-                    newFile = { app.photos.newPhotoFile(guide.site, context, shot) },
+                    newFile = { app.photos.newPhotoFile(guide.site, context, shot, prefix) },
                     onSaved = { f, bearing ->
-                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing, retakeOf))
+                        openId = app.photos.onSaved(f, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context, shot, shotType, bearing, retakeOf, prefix))
                         shotOverride = null; retakeOf = ""
                     },
                     onOpen = { openId = it.id },

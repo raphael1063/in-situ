@@ -14,6 +14,7 @@ const h = (tag, attrs = {}, ...kids) => {
 const SHOT = { find: 'Find in situ', pre: 'Context · pre-ex', mid: 'Context · mid-ex', post: 'Context · post-ex', section: 'Section', working: 'Working shot' };
 const compass8 = (d) => (d < 0 ? '—' : ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.floor(((d + 22) % 360) / 45)]);
 const pad4 = (n) => String(n).padStart(4, '0');
+const label = (r) => r.shot > 0 ? '#' + (r.shotPrefix ? r.shotPrefix + '-' : '') + pad4(r.shot) : '—';
 document.querySelectorAll('.cloud-model').forEach((e) => (e.textContent = CLOUD_MODEL));
 
 // ---------- tabs ----------
@@ -37,7 +38,35 @@ function confirmDialog(title, text) {
 }
 
 // ---------- 1. prepare ----------
+const DEFAULT_SHOTS = {
+  find: { scale: 'required', board: 'optional', north: 'optional' },
+  pre: { scale: 'required', board: 'required', north: 'required' },
+  mid: { scale: 'required', board: 'required', north: 'required' },
+  post: { scale: 'required', board: 'required', north: 'required' },
+  section: { scale: 'required', board: 'required', north: 'optional' },
+  working: { scale: 'off', board: 'off', north: 'off' },
+};
+const defaultProject = () => ({ shots: structuredClone(DEFAULT_SHOTS), shotPrefix: '', keepHumanRemainsOnDevice: true });
 let guide = structuredClone(sample);
+guide.project ??= defaultProject();
+
+function renderRules() {
+  const p = guide.project;
+  p.shots = { ...structuredClone(DEFAULT_SHOTS), ...(p.shots ?? {}) };
+  const body = $('#rules tbody'); body.replaceChildren();
+  for (const [id, label] of Object.entries(SHOT)) {
+    const sel = (k) => {
+      const e = h('select', { 'aria-label': `${label} ${k}`, onchange: (ev) => (p.shots[id][k] = ev.target.value) },
+        ['required', 'optional', 'off'].map((v) => h('option', { value: v }, v)));
+      e.value = p.shots[id][k]; return h('td', {}, e);
+    };
+    body.append(h('tr', {}, h('td', {}, label), sel('scale'), sel('board'), sel('north')));
+  }
+  $('#prefix').value = p.shotPrefix ?? '';
+  $('#human-remains').checked = p.keepHumanRemainsOnDevice !== false;
+}
+$('#prefix').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); guide.project.shotPrefix = e.target.value; });
+$('#human-remains').addEventListener('change', (e) => (guide.project.keepHumanRemainsOnDevice = e.target.checked));
 guide.types.forEach((t) => (t.status = 'sample'));
 const refs = {}; // typeId -> { find: File[], empty: File[] }
 
@@ -98,15 +127,17 @@ $('#download-guide').addEventListener('click', () => {
   if (pending.length && !confirm(`${pending.map((t) => t.label).join(', ')} still has an unapproved cloud draft. Download anyway?`)) return;
   const out = { site: guide.site, source: `In Situ Desk · ${guide.types.map((t) => `${t.id}: ${t.source ?? 'sample'}`).join('; ')}`,
     createdAt: new Date().toISOString().slice(0, 10), version: Date.now(),
-    types: guide.types.map(({ id, label, appearance, userSentence }) => ({ id, label, appearance, userSentence })) };
+    types: guide.types.map(({ id, label, appearance, userSentence }) => ({ id, label, appearance, userSentence })),
+    project: guide.project };
   const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' })), download: 'guide.json' });
   a.click();
 });
 $('#load-guide').addEventListener('click', () => $('#guide-file').click());
 $('#guide-file').addEventListener('change', async (e) => {
-  const g = JSON.parse(await e.target.files[0].text()); g.types.forEach((t) => (t.status = 'approved')); guide = g; renderGuide();
+  const g = JSON.parse(await e.target.files[0].text()); g.types.forEach((t) => (t.status = 'approved')); g.project ??= defaultProject(); guide = g; renderGuide(); renderRules();
 });
 renderGuide();
+renderRules();
 
 // ---------- 2. review ----------
 let pack = null; // { records, guide, photos: Map(name -> Blob), notes }
@@ -157,7 +188,7 @@ function renderReview() {
       list.append(h('button', { class: 'item' + (selected === r ? ' sel' : ''), onclick: () => { selected = r; renderReview(); } },
         h('img', { src: urlOf(r.file), alt: '' }),
         h('div', {},
-          h('div', { class: 'l1' }, (r.shot ? `#${pad4(r.shot)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${r.bearing}°` : '')),
+          h('div', { class: 'l1' }, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${r.bearing}°` : '')),
           h('div', { class: 'l2' }, { review: 'Needs review', reviewed: 'Reviewed', retaken: 'Retaken', ok: 'Looks good' }[state(r)] +
             (r._note ? ' · note' : '')),
           is.length && state(r) === 'review' ? h('div', { class: 'chips' }, h('span', { class: 'chip ' + is[0].status }, is[0].text), is.length > 1 ? h('span', { class: 'muted' }, ` +${is.length - 1}`) : null) : null)));
@@ -178,7 +209,7 @@ function renderDetail() {
   const out = h('div', { class: 'recheck' });
   const canCloud = !!r.cloudAllowed;
   d.append(
-    h('h2', {}, (r.shot ? `#${pad4(r.shot)} · ` : '') + (SHOT[r.shotType] ?? '')),
+    h('h2', {}, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? '')),
     h('p', { class: 'muted' }, `Context ${r.context || '—'} · ${type?.label ?? r.type} · ${new Date(r.createdAt).toLocaleString()} · ${r.file}`),
     fig,
     h('div', { class: 'checks' }, [...r.checks].map((c) => h('div', { class: 'check' },

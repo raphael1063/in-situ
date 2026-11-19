@@ -54,7 +54,9 @@ data class PhotoRecord(
     val shotType: String = "",  // ShotTypes id
     val bearing: Int = -1,      // degrees from north the camera faced (or the phone's top for overhead shots); -1 unknown
     val retakeOf: String = "",  // id of the photo this one replaces (the original is kept, marked RETAKE)
+    val shotPrefix: String = "", // project shot prefix at capture time (A -> A-0012)
 ) {
+    val shotLabel: String get() = if (shot > 0) "#" + shotLabel(shotPrefix, shot) else "—"
     /** Any warning, unknown result or a check that could not run → a person should look at it. */
     val needsReview: Boolean
         get() = state == RecordState.DONE && decision == Decision.NONE && hasIssues
@@ -71,7 +73,7 @@ data class PhotoRecord(
         .put("checks", JSONArray(checks.map { it.toJson() }))
         .put("findBoxes", JSONArray(findBoxes.map { JSONArray(it.toList()) }))
         .put("scaleBox", scaleBox?.let { JSONArray(it.toList()) }).put("totalMs", totalMs)
-        .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing).put("retakeOf", retakeOf)
+        .put("context", context).put("shot", shot).put("shotType", shotType).put("bearing", bearing).put("retakeOf", retakeOf).put("shotPrefix", shotPrefix)
 
     companion object {
         private fun box(a: JSONArray) = IntArray(4) { a.getInt(it) }
@@ -85,7 +87,7 @@ data class PhotoRecord(
                 (0 until ch.length()).map { CheckResult.fromJson(ch.getJSONObject(it)) },
                 (0 until fb.length()).map { box(fb.getJSONArray(it)) },
                 o.optJSONArray("scaleBox")?.let { box(it) }, o.optLong("totalMs"),
-                o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1), o.optString("retakeOf"),
+                o.optString("context"), o.optInt("shot"), o.optString("shotType"), o.optInt("bearing", -1), o.optString("retakeOf"), o.optString("shotPrefix"),
             )
         }
     }

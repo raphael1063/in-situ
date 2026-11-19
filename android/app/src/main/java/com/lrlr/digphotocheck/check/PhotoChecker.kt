@@ -4,6 +4,8 @@ import com.lrlr.digphotocheck.data.CheckResult
 import com.lrlr.digphotocheck.data.CheckSource
 import com.lrlr.digphotocheck.data.CheckStatus
 import com.lrlr.digphotocheck.data.GuideType
+import com.lrlr.digphotocheck.data.Need
+import com.lrlr.digphotocheck.data.ProjectRules
 import com.lrlr.digphotocheck.data.ShotTypes
 import com.lrlr.digphotocheck.vision.BoardReader
 import com.lrlr.digphotocheck.vision.Gray
@@ -23,6 +25,9 @@ object Prompts {
         "(is any find cut off by the image edge?)}."
     const val BOXES = "Detect every archaeological find (artifact or human bone) in this photo. Answer only with JSON: " +
         "[{\"box_2d\": [y_min, x_min, y_max, x_max], \"label\": string}] with coordinates normalized to 0-1000, or [] if there is none."
+    /** North arrow (not from the D2 measurements; blind question, no site context). */
+    const val NORTH = "Is a north arrow visible in this archaeology photo? A north arrow is a marker or board shaped like an arrow, " +
+        "often with the letter N, placed on the ground to show north. Answer with only a JSON object: {\"north_arrow_visible\": true or false}."
     const val MAX_TOKENS = 256
 
     fun typeSystem(t: GuideType) = "${t.context}\n\n$STRICT"
@@ -47,13 +52,20 @@ enum class Framing(val text: String, val status: CheckStatus) {
     }
 }
 
-/** Runs the post-capture checks on the saved JPEG and reports each result as it arrives. */
-class PhotoChecker(private val cloudAllowed: Boolean) {
+/**
+ * Runs the post-capture checks on the saved JPEG and reports each result as it arrives. Which marks a shot needs
+ * (scale, ID board, north arrow) comes from the project settings in the guide (ShotRule); find and framing checks
+ * only run on find shots.
+ */
+class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = ProjectRules(), private val typeId: String = "") {
+    /** Human remains stay on the phone when the project says so, whatever the site's cloud consent. */
+    private val keptOnPhone = rules.keepHumanRemainsOnDevice && typeId == "burial" && siteCloudAllowed
+    private val cloudAllowed = siteCloudAllowed && !keptOnPhone
 
     class Final(val scaleBox: IntArray?, val findBoxes: List<IntArray>)
 
     suspend fun run(file: File, type: GuideType, shotType: String, context: String, onResult: suspend (CheckResult) -> Unit): Final {
-        val wantScale = ShotTypes.checksScale(shotType)
+        val rule = rules.rule(ShotTypes.of(shotType).id)
         val wantFind = ShotTypes.checksFind(shotType)
         // 1. rule checks on an 800 px copy
         val small = Gray.decodeUpright(file, 800)
@@ -63,8 +75,9 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
             if (q.blurry) "Check focus" else "Focus OK", "Laplacian variance %.0f (guide threshold %.0f)".format(q.lapVar, Quality.BLUR_LAPVAR), CheckSource.RULE))
         onResult(CheckResult("light", "Light", if (q.dark) CheckStatus.WARN else CheckStatus.OK,
             if (q.dark) "Photo looks dark" else "Light OK", "Mean brightness %.0f".format(q.mean), CheckSource.RULE))
-        // ID board (ML Kit, bundled model, offline): only reported when board-like text is read.
-        if (ShotTypes.of(shotType).id != "working" && context.isNotBlank()) runCatching {
+
+        // ID board (ML Kit, bundled model, offline). A mismatch is always reported; "not read" only when the project requires a board.
+        if (rule.board != Need.OFF && context.isNotBlank()) runCatching {
             val b = BoardReader.read(Gray.decodeUpright(file, 1600), context)
             when (b.verdict) {
                 BoardReader.Verdict.MATCH -> onResult(CheckResult("board", "ID board", CheckStatus.OK, "Board matches",
@@ -72,30 +85,32 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
                 BoardReader.Verdict.MISMATCH -> onResult(CheckResult("board", "ID board", CheckStatus.WARN, "Board reads ${b.read}",
                     "The board reads \"${b.read}\" but the context is set to $context. Check the board or the register line. All text read: ${b.all.joinToString(" | ")}",
                     CheckSource.RULE, b.ms))
-                BoardReader.Verdict.NOTHING -> {}
+                BoardReader.Verdict.NOTHING -> if (rule.board == Need.REQUIRED) onResult(CheckResult("board", "ID board", CheckStatus.WARN,
+                    "ID board not read", "This project needs an ID board (site code and context $context) in ${ShotTypes.of(shotType).label} shots. " +
+                        "None could be read; it may be missing, too small or at an angle.", CheckSource.RULE, b.ms))
             }
         }.onFailure { android.util.Log.w("DigCheck", "board OCR failed", it) }
-        if (!wantScale && !wantFind) return Final(null, emptyList())
-        val sc = ScaleDetector.detect(g.px, g.w, g.h)
-        if (wantScale && sc.present) onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))
-        else if (wantScale) onResult(CheckResult("scale", "Scale", CheckStatus.RUNNING, "Checking scale…", source = CheckSource.NANO))
+
+        val needNano = wantFind || rule.scale == Need.REQUIRED || rule.north != Need.OFF
+        val sc = if (rule.scale != Need.OFF || wantFind) ScaleDetector.detect(g.px, g.w, g.h) else null
+        if (sc != null && sc.present && rule.scale != Need.OFF)
+            onResult(CheckResult("scale", "Scale", CheckStatus.OK, "Scale found", "Found by the pattern detector (${sc.kinds.joinToString()})", CheckSource.RULE, sc.ms))
+        val askScale = rule.scale == Need.REQUIRED && sc?.present != true
+        if (askScale) onResult(CheckResult("scale", "Scale", CheckStatus.RUNNING, "Checking scale…", source = CheckSource.NANO))
+        if (!needNano) return Final(sc?.box, emptyList())
 
         // 2. Nano questions on a 1024 px copy
         val img = Gray.decodeUpright(file, 1024)
-        if (!wantFind) {
-            if (wantScale && !sc.present) onResult(scaleResult(Hybrid.ask(img, Prompts.CHECK, "", Prompts.MAX_TOKENS, cloudAllowed)))
-            return Final(sc.box.takeIf { wantScale }, emptyList())
+        if (keptOnPhone) android.util.Log.i("DigCheck", "human remains: checks kept on the phone (project setting)")
+        if (rule.north != Need.OFF) onResult(CheckResult("north", "North arrow", CheckStatus.RUNNING, "Checking north arrow…", source = CheckSource.NANO))
+        if (wantFind) {
+            onResult(CheckResult("type", "Find", CheckStatus.RUNNING, "Checking find…", source = CheckSource.NANO))
+            onResult(CheckResult("frame", "Framing", CheckStatus.RUNNING, "Checking framing…", source = CheckSource.NANO))
+            onResult(typeResult(Hybrid.ask(img, Prompts.CHECK, Prompts.typeSystem(type), Prompts.MAX_TOKENS, cloudAllowed), type))
         }
-        onResult(CheckResult("type", "Find", CheckStatus.RUNNING, "Checking find…", source = CheckSource.NANO))
-        onResult(CheckResult("frame", "Framing", CheckStatus.RUNNING, "Checking framing…", source = CheckSource.NANO))
-
-        val q1 = Hybrid.ask(img, Prompts.CHECK, Prompts.typeSystem(type), Prompts.MAX_TOKENS, cloudAllowed)
-        onResult(typeResult(q1, type))
-
-        if (!sc.present) {
-            val q2 = Hybrid.ask(img, Prompts.CHECK, "", Prompts.MAX_TOKENS, cloudAllowed)
-            onResult(scaleResult(q2))
-        }
+        if (askScale) onResult(scaleResult(Hybrid.ask(img, Prompts.CHECK, "", Prompts.MAX_TOKENS, cloudAllowed)))
+        if (rule.north != Need.OFF) northResult(Hybrid.ask(img, Prompts.NORTH, "", Prompts.MAX_TOKENS, cloudAllowed), rule.north)?.let { onResult(it) }
+        if (!wantFind) return Final(sc?.box, emptyList())
 
         val q3 = Hybrid.ask(img, Prompts.BOXES, "", Prompts.MAX_TOKENS, cloudAllowed)
         val boxes = (q3 as? Hybrid.Outcome.Answer)?.let { parseBoxes(it.text) }
@@ -107,7 +122,22 @@ class PhotoChecker(private val cloudAllowed: Boolean) {
                     if (boxes == null) "Could not read the answer" else "${boxes.size} find box(es); 5% safe frame" + note(q3), src(q3), q3.ms)
             }
         )
-        return Final(sc.box, boxes.orEmpty())
+        return Final(sc?.box, boxes.orEmpty())
+    }
+
+    /** Not measured on a labelled set yet (unlike the find/scale/framing questions). Optional arrows are only reported when seen. */
+    private suspend fun northResult(o: Hybrid.Outcome, need: Need): CheckResult? {
+        if (o is Hybrid.Outcome.NotChecked) return if (need == Need.REQUIRED) notChecked("north", "North arrow", o) else
+            CheckResult("north", "North arrow", CheckStatus.OK, "North arrow optional", o.reason, CheckSource.NONE, o.ms)
+        o as Hybrid.Outcome.Answer
+        val v = parseObject(o.text)?.opt("north_arrow_visible") as? Boolean
+            ?: return CheckResult("north", "North arrow", CheckStatus.UNKNOWN, "North arrow: can't tell", "Unreadable answer: ${o.text.take(120)}", src(o), o.ms)
+        return when {
+            v -> CheckResult("north", "North arrow", CheckStatus.OK, "North arrow seen", "A north arrow is visible." + note(o), src(o), o.ms)
+            need == Need.REQUIRED -> CheckResult("north", "North arrow", CheckStatus.WARN, "North arrow not confirmed",
+                "This project needs a north arrow in this kind of shot. Place it just above the scale, pointing north, and retake if there is none." + note(o), src(o), o.ms)
+            else -> CheckResult("north", "North arrow", CheckStatus.OK, "No north arrow (optional)", "Not required for this shot type." + note(o), src(o), o.ms)
+        }
     }
 
     private fun typeResult(o: Hybrid.Outcome, t: GuideType): CheckResult {

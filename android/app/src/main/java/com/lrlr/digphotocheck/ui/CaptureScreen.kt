@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import com.lrlr.digphotocheck.data.ShotTypes
 import com.lrlr.digphotocheck.data.compass8
+import com.lrlr.digphotocheck.data.shotLabel
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -92,6 +93,7 @@ fun CaptureScreen(
     context: String,
     shot: Int,
     shotUsed: (Int) -> Boolean,
+    shotPrefix: String,
     onRegisterLine: (context: String, shot: Int) -> Unit,
     shotType: String,
     onShotType: (String) -> Unit,
@@ -141,7 +143,7 @@ fun CaptureScreen(
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { editLine = true }
                 .padding(horizontal = 6.dp, vertical = 4.dp)
                 .semantics(mergeDescendants = true) { contentDescription = "Context ${context.ifBlank { "not set" }}, shot $shot. Change." }) {
-                Text("#%04d".format(shot) + (if (shotUsed(shot)) " ⚠ used" else "") + " · Ctx ${context.ifBlank { "—" }}",
+                Text("#" + shotLabel(shotPrefix, shot) + (if (shotUsed(shot)) " ⚠ used" else "") + " · Ctx ${context.ifBlank { "—" }}",
                     color = onDark, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(guide.site, color = onDark.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }

@@ -16,11 +16,60 @@ data class GuideType(val id: String, val label: String, val appearance: String, 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("label", label).put("appearance", appearance).put("userSentence", userSentence)
 }
 
-data class SiteGuide(val site: String, val source: String, val createdAt: String, val types: List<GuideType>) {
+/** How strictly one mark is needed in one shot type. Projects differ (there is no universal rule), so it is set per project. */
+enum class Need { REQUIRED, OPTIONAL, OFF }
+
+/** Marks a shot type needs in frame: scale, ID board (site code + context number) and north arrow. */
+data class ShotRule(val scale: Need, val board: Need, val north: Need) {
+    fun toJson(): JSONObject = JSONObject().put("scale", scale.name.lowercase()).put("board", board.name.lowercase()).put("north", north.name.lowercase())
+    companion object {
+        private fun need(o: JSONObject, k: String, d: Need) = runCatching { Need.valueOf(o.optString(k, d.name).uppercase()) }.getOrDefault(d)
+        fun fromJson(o: JSONObject, d: ShotRule) = ShotRule(need(o, "scale", d.scale), need(o, "board", d.board), need(o, "north", d.north))
+    }
+}
+
+/**
+ * Project settings written on the desk app (web) and carried in guide.json.
+ * Defaults follow common archive-shot practice (information board + north arrow + scale for record shots, e.g. the
+ * Surrey Archaeological Society manual); a project changes them to match its own written scheme.
+ */
+data class ProjectRules(
+    val shots: Map<String, ShotRule> = DEFAULT_SHOTS,
+    val shotPrefix: String = "",               // e.g. photographer or camera code: "A" -> A-0001
+    val keepHumanRemainsOnDevice: Boolean = true, // photos expected to show human remains never go to the cloud
+) {
+    fun rule(shotType: String) = shots[shotType] ?: DEFAULT_SHOTS[shotType] ?: DEFAULT_SHOTS.getValue("find")
+    fun toJson(): JSONObject = JSONObject().put("shotPrefix", shotPrefix).put("keepHumanRemainsOnDevice", keepHumanRemainsOnDevice)
+        .put("shots", JSONObject().apply { shots.forEach { (k, v) -> put(k, v.toJson()) } })
+    companion object {
+        val DEFAULT_SHOTS = mapOf(
+            "find" to ShotRule(Need.REQUIRED, Need.OPTIONAL, Need.OPTIONAL),
+            "pre" to ShotRule(Need.REQUIRED, Need.REQUIRED, Need.REQUIRED),
+            "mid" to ShotRule(Need.REQUIRED, Need.REQUIRED, Need.REQUIRED),
+            "post" to ShotRule(Need.REQUIRED, Need.REQUIRED, Need.REQUIRED),
+            "section" to ShotRule(Need.REQUIRED, Need.REQUIRED, Need.OPTIONAL),
+            "working" to ShotRule(Need.OFF, Need.OFF, Need.OFF),
+        )
+        fun fromJson(o: JSONObject?): ProjectRules {
+            if (o == null) return ProjectRules()
+            val s = o.optJSONObject("shots")
+            return ProjectRules(
+                DEFAULT_SHOTS.mapValues { (k, d) -> s?.optJSONObject(k)?.let { ShotRule.fromJson(it, d) } ?: d },
+                o.optString("shotPrefix").trim().uppercase().filter { it.isLetterOrDigit() }.take(4),
+                o.optBoolean("keepHumanRemainsOnDevice", true),
+            )
+        }
+    }
+}
+
+/** Shot number as shown and filed: optional prefix + 4 digits ("A-0012" or "0012"). */
+fun shotLabel(prefix: String, n: Int) = if (prefix.isBlank()) "%04d".format(n) else "$prefix-%04d".format(n)
+
+data class SiteGuide(val site: String, val source: String, val createdAt: String, val types: List<GuideType>, val rules: ProjectRules = ProjectRules()) {
     fun type(id: String) = types.firstOrNull { it.id == id } ?: types.first()
 
     fun toJson(): JSONObject = JSONObject().put("site", site).put("source", source).put("createdAt", createdAt)
-        .put("types", JSONArray(types.map { it.toJson() }))
+        .put("types", JSONArray(types.map { it.toJson() })).put("project", rules.toJson())
 
     companion object {
         fun fromJson(o: JSONObject): SiteGuide {
@@ -28,7 +77,7 @@ data class SiteGuide(val site: String, val source: String, val createdAt: String
             return SiteGuide(o.getString("site"), o.optString("source"), o.optString("createdAt"), (0 until t.length()).map {
                 val x = t.getJSONObject(it)
                 GuideType(x.getString("id"), x.getString("label"), x.getString("appearance"), x.optString("userSentence"))
-            })
+            }, ProjectRules.fromJson(o.optJSONObject("project")))
         }
     }
 }

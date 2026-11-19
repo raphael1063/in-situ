@@ -43,7 +43,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private val ORDER = listOf("board", "scale", "type", "frame", "focus", "light")
+private val ORDER = listOf("board", "scale", "north", "type", "frame", "focus", "light")
 
 /** The one thing to do about a photo, worst problem first (shown above the details). */
 fun nextAction(r: PhotoRecord): String? {
@@ -54,7 +54,9 @@ fun nextAction(r: PhotoRecord): String? {
         r.notCheckedOnDevice -> "Not checked on this phone. The photo is saved; look at it yourself before moving on."
         warn("board") -> "ID board doesn't match the context (${r.context}). Fix the board or the register line, then retake."
         c["frame"]?.text == "Possibly cut off" -> "A find may be cut off. Step back or re-centre and retake."
+        c["board"]?.text == "ID board not read" -> "ID board not read. Put the board (site code and context) in view, facing the camera, and retake."
         warn("scale") -> "Scale not confirmed. Put a scale or ranging rod in view and retake if there isn't one."
+        warn("north") -> "North arrow not confirmed. Place it just above the scale, pointing north, and retake if there is none."
         warn("focus") -> "May be blurry. Hold steady, tap to focus and retake."
         warn("type") -> "The expected find couldn't be confirmed. Check it is in view and not covered."
         c["frame"]?.text == "Add margin" -> "Leave a little more space around the find next time."
@@ -83,7 +85,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
         if (action != null) Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
             Text(action, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
         }
-        Text((if (r.shot > 0) "#%04d · ".format(r.shot) else "") + "${ShotTypes.of(r.shotType).label} · Ctx ${r.context.ifBlank { "—" }}" +
+        Text((if (r.shot > 0) "${r.shotLabel} · " else "") + "${ShotTypes.of(r.shotType).label} · Ctx ${r.context.ifBlank { "—" }}" +
             (if (ShotTypes.checksFind(r.shotType)) " · $typeLabel" else "") + " · ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         link?.let { Text(it, style = MaterialTheme.typography.labelLarge) }

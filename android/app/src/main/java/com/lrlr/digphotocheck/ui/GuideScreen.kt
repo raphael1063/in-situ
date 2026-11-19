@@ -98,6 +98,21 @@ fun GuideScreen(
             }
         }
 
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Project photo rules", style = MaterialTheme.typography.titleSmall)
+                Text("What must be in frame for each shot type. Set on In Situ Desk and carried in guide.json.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                com.lrlr.digphotocheck.data.ShotTypes.all.forEach { st ->
+                    val r = guide.rules.rule(st.id)
+                    fun n(x: com.lrlr.digphotocheck.data.Need) = x.name.lowercase()
+                    Text("${st.label}: scale ${n(r.scale)} · board ${n(r.board)} · north ${n(r.north)}", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Shot numbers: " + (if (guide.rules.shotPrefix.isBlank()) "0001, 0002…" else "${guide.rules.shotPrefix}-0001, ${guide.rules.shotPrefix}-0002…") +
+                    (if (guide.rules.keepHumanRemainsOnDevice) " · Human remains photos stay on this phone" else ""), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {

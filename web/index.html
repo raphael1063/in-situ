@@ -32,6 +32,16 @@
         <button id="download-guide" class="primary">Download guide.json for the phone</button>
         <input type="file" id="guide-file" accept="application/json,.json" hidden />
       </div>
+      <article class="type" id="rules">
+        <header><h2>Project photo rules</h2><span class="badge">Checked on the phone for every shot</span></header>
+        <p class="muted">There is no single rule for what must be in frame; follow your project's written scheme. Defaults follow
+          common archive-shot practice (ID board + north arrow + scale for context shots).</p>
+        <table class="rules"><thead><tr><th>Shot type</th><th>Scale</th><th>ID board</th><th>North arrow</th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <label>Shot number prefix (photographer or camera, optional) <input id="prefix" maxlength="4" placeholder="e.g. A → A-0001" /></label>
+          <label class="check"><input type="checkbox" id="human-remains" checked /> Keep photos of human remains on the phone, even if the site allows cloud checks</label>
+        </div>
+      </article>
       <div id="types" class="types"></div>
     </section>
 

@@ -41,7 +41,9 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
 
     /** What the recorder set on the capture screen; kept across app restarts like a paper register's current line. */
     data class CaptureMeta(val type: String, val site: String, val cloudAllowed: Boolean, val context: String, val shot: Int,
-                           val shotType: String, val bearing: Int, val retakeOf: String = "")
+                           val shotType: String, val bearing: Int, val retakeOf: String = "", val shotPrefix: String = "")
+
+    companion object { const val AUTO_SHOT = -1 }
 
     var lastContext: String
         get() = prefs.getString("context", "") ?: ""
@@ -50,17 +52,18 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         get() = prefs.getString("shotType", ShotTypes.all.first().id) ?: ShotTypes.all.first().id
         set(v) = prefs.edit().putString("shotType", v).apply()
 
-    /** Next free shot number for the site (register numbers run per site). */
-    fun nextShot(site: String, all: List<PhotoRecord> = _records.value) = (all.filter { it.site == site }.maxOfOrNull { it.shot } ?: 0) + 1
+    /** Next free shot number for the site and shot prefix (each photographer/camera prefix runs its own sequence). */
+    fun nextShot(site: String, all: List<PhotoRecord> = _records.value, prefix: String = guides.guide.value.rules.shotPrefix) =
+        (all.filter { it.site == site && it.shotPrefix == prefix }.maxOfOrNull { it.shot } ?: 0) + 1
 
-    /** Shot numbers used more than once on this site (shown as a warning in the register). */
-    fun duplicateShots(site: String, all: List<PhotoRecord>): Set<Int> =
-        all.filter { it.site == site && it.shot > 0 }.groupBy { it.shot }.filterValues { it.size > 1 }.keys
+    /** Shot labels (prefix + number) used more than once on this site (shown as a warning in the register). */
+    fun duplicateShots(site: String, all: List<PhotoRecord>): Set<String> =
+        all.filter { it.site == site && it.shot > 0 }.groupBy { it.shotLabel }.filterValues { it.size > 1 }.keys
 
     /** Register file name: SITE-CONTEXT-0001.jpg (unique on disk). */
-    fun newPhotoFile(site: String = "", context: String = "", shot: Int = 0): File {
+    fun newPhotoFile(site: String = "", context: String = "", shot: Int = 0, prefix: String = ""): File {
         fun code(s: String) = s.uppercase(Locale.US).replace(Regex("[^A-Z0-9]+"), "").take(12)
-        val base = if (shot > 0) listOf(code(site).ifEmpty { "SITE" }, code(context).ifEmpty { "X" }, "%04d".format(shot)).joinToString("-")
+        val base = if (shot > 0) listOf(code(site).ifEmpty { "SITE" }, code(context).ifEmpty { "X" }, shotLabel(prefix, shot)).joinToString("-")
                    else "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         var f = File(dir, "$base.jpg"); var n = 2
         while (f.exists()) f = File(dir, "${base}_${n++}.jpg")
@@ -71,9 +74,13 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     /** Called right after ImageCapture saved [file]: the record exists (and is persisted) before any check runs. */
     fun onSaved(file: File, m: CaptureMeta): String {
         val r = PhotoRecord(file.nameWithoutExtension, file.name, m.type, m.site, System.currentTimeMillis(), m.cloudAllowed,
-            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf)
+            context = m.context, shot = m.shot, shotType = m.shotType, bearing = m.bearing, retakeOf = m.retakeOf, shotPrefix = m.shotPrefix)
         scope.launch {
-            update { l -> l.map { if (it.id == m.retakeOf) it.copy(decision = Decision.RETAKE) else it } + r }
+            update { l ->
+                // shot = AUTO_SHOT: take the next free number inside the write lock (imports saved back to back).
+                val rr = if (m.shot == AUTO_SHOT) r.copy(shot = nextShot(r.site, l, r.shotPrefix)) else r
+                l.map { if (it.id == m.retakeOf) it.copy(decision = Decision.RETAKE) else it } + rr
+            }
             check(r.id)
         }
         return r.id
@@ -81,7 +88,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
 
     /** Debug import path (no register fields from the capture screen). */
     fun onSaved(file: File, type: String, site: String, cloudAllowed: Boolean): String =
-        onSaved(file, CaptureMeta(type, site, cloudAllowed, lastContext, nextShot(site), lastShotType, -1))
+        onSaved(file, CaptureMeta(type, site, cloudAllowed, lastContext, AUTO_SHOT, lastShotType, -1, shotPrefix = guides.guide.value.rules.shotPrefix))
 
     /**
      * Everything a desk review needs, in one zip for sharing: register.csv, records.json (all check results and boxes),
@@ -108,17 +115,17 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         fun q(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
         val dup = duplicateShots(site, rows)
-        val out = StringBuilder("shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot\n")
+        val out = StringBuilder("shot_label,shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,check_status,warnings,decision,retake_of_shot,board_read,cloud_allowed,duplicate_shot\n")
         rows.forEach { r ->
             val status = when { r.state == RecordState.CHECKING -> "checking"; r.notCheckedOnDevice -> "not checked on device"; r.hasIssues -> "has warnings"; else -> "looks good" }
             val warn = r.checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.joinToString("; ") { it.text }
-            out.append(listOf(r.shot.toString(), q(r.fileName), q(r.site), q(r.context), q(ShotTypes.of(r.shotType).label), q(labelOf(r.type)),
+            out.append(listOf(q(r.shotLabel.removePrefix("#")), r.shot.toString(), q(r.fileName), q(r.site), q(r.context), q(ShotTypes.of(r.shotType).label), q(labelOf(r.type)),
                 if (r.bearing >= 0) r.bearing.toString() else "", compass8(r.bearing), time.format(Date(r.createdAt)), status, q(warn),
                 when (r.decision) { Decision.KEPT -> "reviewed"; Decision.RETAKE -> "retaken"; else -> "" },
                 rows.firstOrNull { it.id == r.retakeOf }?.shot?.toString().orEmpty(),
                 q(r.checks.firstOrNull { it.key == "board" }?.detail?.substringAfter("Read \"", "")?.substringBefore("\"").orEmpty()
                     .ifEmpty { r.checks.firstOrNull { it.key == "board" }?.text?.removePrefix("Board reads ").orEmpty() }),
-                r.cloudAllowed.toString(), (r.shot in dup).toString()).joinToString(",")).append('\n')
+                r.cloudAllowed.toString(), (r.shotLabel in dup).toString()).joinToString(",")).append('\n')
         }
         val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "photo-register-${site.replace(Regex("[^A-Za-z0-9]+"), "_")}.csv")
         f.writeText(out.toString())
@@ -142,7 +149,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
         val t0 = SystemClock.elapsedRealtime()
         val type = guides.guide.value.type(r.type)
         try {
-            val fin = PhotoChecker(r.cloudAllowed).run(file(r), type, r.shotType, r.context) { c -> update { l -> l.map { if (it.id == id) it.withCheck(c) else it } } }
+            val fin = PhotoChecker(r.cloudAllowed, guides.guide.value.rules, r.type).run(file(r), type, r.shotType, r.context) { c -> update { l -> l.map { if (it.id == id) it.withCheck(c) else it } } }
             update { l -> l.map { if (it.id == id) it.copy(state = RecordState.DONE, scaleBox = fin.scaleBox, findBoxes = fin.findBoxes, totalMs = SystemClock.elapsedRealtime() - t0) else it } }
             _records.value.firstOrNull { it.id == id }?.let { d ->
                 val uid = android.os.Process.myUid()

@@ -56,7 +56,7 @@ import java.util.Date
 fun RegisterScreen(
     site: String,
     records: List<PhotoRecord>,
-    duplicates: Set<Int>,
+    duplicates: Set<String>,
     fileOf: (PhotoRecord) -> File,
     labelOf: (String) -> String,
     onOpen: (PhotoRecord) -> Unit,
@@ -69,7 +69,7 @@ fun RegisterScreen(
     val checking = records.count { it.state == RecordState.CHECKING }
     val shown = records
         .filter { !reviewOnly || it.needsReview }
-        .filter { query.isBlank() || it.shot.toString().contains(query.trimStart('0').ifEmpty { "0" }) }
+        .filter { query.isBlank() || it.shot.toString().contains(query.trimStart('0').ifEmpty { "0" }) || it.shotLabel.contains(query, true) }
         .sortedWith(compareByDescending<PhotoRecord> { it.shot }.thenByDescending { it.createdAt })
     val groups = shown.groupBy { it.context }
 
@@ -97,7 +97,7 @@ fun RegisterScreen(
                         Text((if (ctx.isBlank()) "No context" else "Context $ctx") + " · ${rows.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp))
                     }
                 }
-                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shot in duplicates, fileOf(r), labelOf(r.type), linkOf(r)) { onOpen(r) }; HorizontalDivider() }
+                items(rows, key = { it.id }) { r -> RegisterRow(r, r.shotLabel in duplicates, fileOf(r), labelOf(r.type), linkOf(r)) { onOpen(r) }; HorizontalDivider() }
             }
         }
     }
@@ -120,7 +120,7 @@ private fun RegisterRow(r: PhotoRecord, duplicate: Boolean, file: File, findLabe
                 r.needsReview -> "Needs review"
                 else -> "Looks good"
             }
-            Text((if (r.shot > 0) "#%04d".format(r.shot) else "—") + " · ${ShotTypes.of(r.shotType).label}" +
+            Text(r.shotLabel + " · ${ShotTypes.of(r.shotType).label}" +
                 if (r.bearing >= 0) " · ${compass8(r.bearing)} ${r.bearing}°" else "", style = MaterialTheme.typography.titleSmall)
             Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.createdAt))}" + (if (ShotTypes.checksFind(r.shotType)) " · $findLabel" else "") + " · ${r.fileName}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
