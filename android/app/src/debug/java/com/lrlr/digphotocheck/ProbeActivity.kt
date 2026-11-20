@@ -223,6 +223,7 @@ class ProbeActivity : Activity() {
                         val pad = maxOf(c.width(), c.height()) / 4
                         val r = android.graphics.Rect(c).apply { inset(-pad, -pad) }
                         r.intersect(0, 0, b.width, b.height)
+                        row.put("crops", (row.optJSONArray("crops") ?: JSONArray()).put(JSONArray(listOf(r.left * 1000 / b.width, r.top * 1000 / b.height, r.right * 1000 / b.width, r.bottom * 1000 / b.height))))
                         if (r.width() > 8 && r.height() > 8) {
                             var crop = android.graphics.Bitmap.createBitmap(b, r.left, r.top, r.width(), r.height())
                             val k = 1200f / maxOf(crop.width, crop.height)

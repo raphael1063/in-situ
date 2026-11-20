@@ -32,6 +32,10 @@ object Prompts {
         "with a pointed arrowhead at one end (often painted in black-and-white blocks like a scale, sometimes with the letter N), " +
         "a separate arrow-shaped marker, an arrow drawn or printed on the ID board, or a compass. A straight ruler or ranging pole " +
         "with no arrowhead is not a north arrow. Answer with only a JSON object: {\"north_arrow_visible\": true or false}."
+    /** Board transcription for text areas OCR found but could not confirm (accuracy/README, board-read set). */
+    const val BOARD_READ = "This is a close crop from an archaeology photo, usually showing the ID board (a small slate or whiteboard with the " +
+        "site, trench, locus or feature number written on it). Transcribe exactly what is written, line by line. If no writing is visible, " +
+        "return an empty list. Answer with only a JSON object: {\"lines\": [strings]}."
     const val MAX_TOKENS = 256
 
     fun typeSystem(t: GuideType) = "${t.context}\n\n$STRICT"
@@ -83,7 +87,8 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
 
         // ID board (ML Kit, bundled model, offline). A mismatch is always reported; "not read" only when the project requires a board.
         if (rule.board != Need.OFF && context.isNotBlank()) runCatching {
-            val b = BoardReader.read(Gray.decodeUpright(file, 3200), context)
+            val big = Gray.decodeUpright(file, 3200)
+            val b = readBoardWithNano(big, BoardReader.read(big, context), context)
             when (b.verdict) {
                 BoardReader.Verdict.MATCH -> onResult(CheckResult("board", "ID board", CheckStatus.OK, "Board matches",
                     "Read \"${b.read}\" · context set to $context", CheckSource.RULE, b.ms))
@@ -153,6 +158,28 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
             }
         }
         return first.copy(ms = ms)
+    }
+
+    /**
+     * When OCR read text but did not confirm the context, the two tallest text areas are cut out and Nano transcribes
+     * them; the verdict is then taken on OCR and Nano lines together. Measured on 245 archive photos (accuracy/README):
+     * on well-taken photos board matches 23 → 38 of 40 with no new false mismatch; 4 more wrong boards caught.
+     */
+    private suspend fun readBoardWithNano(big: android.graphics.Bitmap, b: BoardReader.Result, context: String): BoardReader.Result {
+        if (b.verdict != BoardReader.Verdict.MISMATCH && b.verdict != BoardReader.Verdict.NOT_SEEN || b.crops.isEmpty()) return b
+        val lines = b.all.toMutableList(); var ms = b.ms
+        for (r in b.crops.take(2)) {
+            var crop = android.graphics.Bitmap.createBitmap(big, r.left, r.top, r.width(), r.height())
+            val k = 768f / maxOf(crop.width, crop.height)
+            crop = android.graphics.Bitmap.createScaledBitmap(crop, maxOf(1, (crop.width * k).toInt()), maxOf(1, (crop.height * k).toInt()), true)
+            val o = Hybrid.ask(crop, Prompts.BOARD_READ, "", Prompts.MAX_TOKENS, cloudAllowed)
+            if (o is Hybrid.Outcome.Answer) {
+                ms += o.ms
+                parseObject(o.text)?.optJSONArray("lines")?.let { a -> for (i in 0 until a.length()) lines += a.optString(i) }
+            }
+        }
+        val (v, at) = BoardReader.verdict(lines, context)
+        return b.copy(verdict = v, read = at ?: b.read, all = lines.distinct(), ms = ms)
     }
 
     /** Optional arrows are only reported when seen. */

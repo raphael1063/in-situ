@@ -19,7 +19,9 @@ object BoardReader {
 
     /** NOT_SEEN: text was read but the context number was not found (often a number the recognizer missed). */
     enum class Verdict { MATCH, MISMATCH, NOT_SEEN, NOTHING }
-    data class Result(val verdict: Verdict, val read: String, val all: List<String>, val box: IntArray?, val ms: Long)
+    data class Result(val verdict: Verdict, val read: String, val all: List<String>, val box: IntArray?, val ms: Long,
+                      /** Text areas (with margin) in the given bitmap's pixels, tallest text first, for a second read by Nano. */
+                      val crops: List<Rect> = emptyList())
 
     // Scale-bar and ruler labels are text too; they are not board text.
     private val scaleLabel = Regex("""^\d{0,3}\s*(CM|CMS|MM|M|IN|INCH(ES)?)$|^(CM|MM)\s*\d{0,3}$""")
@@ -62,10 +64,12 @@ object BoardReader {
             val c = clusters.firstOrNull { Rect(it).apply { inset(-pad, -pad) }.intersect(r) }
             if (c != null) c.union(r) else clusters += Rect(r)
         }
+        val crops = mutableListOf<Rect>()
         clusters.take(4).forEach { c ->
             val pad = maxOf(c.width(), c.height()) / 4
             val r = Rect(c).apply { inset(-pad, -pad) }
             if (r.intersect(0, 0, bitmap.width, bitmap.height) && r.width() > 8 && r.height() > 8) {
+                crops += Rect(r)
                 var crop = Bitmap.createBitmap(bitmap, r.left, r.top, r.width(), r.height())
                 val k = 1200f / maxOf(crop.width, crop.height)
                 if (k > 1f) crop = Bitmap.createScaledBitmap(crop, (crop.width * k).toInt(), (crop.height * k).toInt(), true)
@@ -80,7 +84,7 @@ object BoardReader {
         }
         val v = verdict(lines.map { it.text }, expectedContext)
         val at = v.second?.let { t -> lines.firstOrNull { it.text == t } }
-        return Result(v.first, v.second.orEmpty(), texts, at?.let(::box), ms)
+        return Result(v.first, v.second.orEmpty(), texts, at?.let(::box), ms, crops)
     }
 
     private val DIG = mapOf('O' to '0', 'Q' to '0', 'D' to '0', 'I' to '1', 'L' to '1', '|' to '1', 'S' to '5', 'B' to '8', 'Z' to '2', 'G' to '6', 'T' to '7')
