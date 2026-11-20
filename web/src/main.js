@@ -147,8 +147,10 @@ renderRules();
 let pack = null; // { records, guide, photos: Map(name -> Blob), notes }
 let filter = 'review';
 let selected = null;
-const state = (r) => r._reviewed ? 'reviewed' : r.decision === 'RETAKE' ? 'retaken' : r.decision === 'KEPT' ? 'reviewed'
-  : r.checks.some((c) => c.status === 'WARN' || c.status === 'UNKNOWN') ? 'review' : 'ok';
+// Warnings nobody has answered yet (the phone stores a person's verdict per check in r.human: "wrong" / "right").
+const issues = (r) => r.checks.filter((c) => (c.status === 'WARN' || c.status === 'UNKNOWN') && !(r.human ?? {})[c.key]);
+const state = (r) => r.decision === 'VOID' ? 'void' : r._reviewed ? 'reviewed' : r.decision === 'RETAKE' ? 'retaken' : r.decision === 'KEPT' ? 'reviewed'
+  : issues(r).length ? 'review' : 'ok';
 
 async function openZip(file) {
   const zip = await JSZip.loadAsync(file);
@@ -175,12 +177,11 @@ $('#filter').addEventListener('click', (e) => {
 
 const thumbUrl = new Map();
 const urlOf = (name) => { if (!thumbUrl.has(name) && pack.photos.has(name)) thumbUrl.set(name, URL.createObjectURL(pack.photos.get(name))); return thumbUrl.get(name); };
-const issues = (r) => r.checks.filter((c) => c.status === 'WARN' || c.status === 'UNKNOWN');
 
 function renderReview() {
   const all = pack.records;
   const n = (s) => all.filter((r) => state(r) === s).length;
-  $('#summary').textContent = `${pack.records[0]?.site ?? ''} · ${all.length} photos · ${n('review')} need review · ${n('reviewed')} reviewed · ${n('retaken')} retaken`;
+  $('#summary').textContent = `${pack.records[0]?.site ?? ''} · ${all.length} photos · ${n('review')} need review · ${n('reviewed')} reviewed · ${n('retaken')} retaken · ${n('void')} void`;
   const shown = all.filter((r) => filter === 'all' || state(r) === 'review');
   const groups = Map.groupBy(shown, (r) => r.context || '');
   const list = $('#list'); list.replaceChildren();
@@ -193,7 +194,7 @@ function renderReview() {
         h('img', { src: urlOf(r.file), alt: '' }),
         h('div', {},
           h('div', { class: 'l1' }, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${String(r.bearing).padStart(3, '0')}°${r.bearingTrue ? 'T' : 'M'}${r.bearingReliable === false && !r.bearingEdited ? '?' : ''}` : '')),
-          h('div', { class: 'l2' }, { review: 'Needs review', reviewed: 'Reviewed', retaken: 'Retaken', ok: 'Looks good' }[state(r)] +
+          h('div', { class: 'l2' }, { review: 'Needs review', reviewed: 'Reviewed', retaken: 'Retaken', ok: 'Looks good', void: 'Void' + (r.voidReason ? ': ' + r.voidReason : '') }[state(r)] +
             (r._note ? ' · note' : '')),
           is.length && state(r) === 'review' ? h('div', { class: 'chips' }, h('span', { class: 'chip ' + is[0].status }, is[0].text), is.length > 1 ? h('span', { class: 'muted' }, ` +${is.length - 1}`) : null) : null)));
     }
@@ -205,7 +206,8 @@ function renderDetail() {
   const d = $('#detail'); d.replaceChildren();
   const r = selected; if (!r) { d.append(h('p', { class: 'muted' }, 'Select a photo.')); return; }
   const type = pack.guide?.types?.find((t) => t.id === r.type);
-  const fig = h('div', { class: 'photo' }, h('img', { src: urlOf(r.file), alt: `Shot ${r.shot}` }));
+  const fig = h('div', { class: 'photo' }, pack.photos.has(r.file) ? h('img', { src: urlOf(r.file), alt: `Shot ${r.shot}` })
+    : h('p', { class: 'muted', style: 'color:#ccc;padding:24px' }, r.imageDeleted ? 'Image deleted on the phone after the shot was voided; the register line is kept.' : 'Image not in this export.'));
   const box = (b, cls) => h('div', { class: 'box ' + cls, style: `top:${b[0] / 10}%;left:${b[1] / 10}%;height:${(b[2] - b[0]) / 10}%;width:${(b[3] - b[1]) / 10}%` });
   if (r.shotType === 'find') { (r.findBoxes ?? []).forEach((b) => fig.append(box(b, 'find'))); fig.append(h('div', { class: 'safe' })); }
   if (r.scaleBox) fig.append(box(r.scaleBox, 'scale'));
@@ -219,8 +221,13 @@ function renderDetail() {
     h('p', {}, [r.bearing >= 0 ? `Facing ${compass8(r.bearing)} ${r.bearing}° ${r.bearingTrue ? 'true' : 'magnetic'} north${r.bearingEdited ? '' : r.bearingReliable === false ? ' (compass not calibrated, check it)' : ' (phone sensor, suggested)'}` : 'Direction not set',
       r.photographer ? `by ${r.photographer}` : null, r.caption || null].filter(Boolean).join(' · ')),
     fig,
+    r.decision === 'VOID' ? h('p', { class: 'warn' }, 'Void' + (r.voidReason ? `: ${r.voidReason}` : '') + ' · number kept in the register') : null,
     h('div', { class: 'checks' }, [...r.checks].map((c) => h('div', { class: 'check' },
-      h('span', { class: 'chip ' + c.status }, c.text),
+      h('span', { class: 'chip ' + ((r.human ?? {})[c.key] ? 'OK' : c.status) }, c.text),
+      (r.human ?? {})[c.key] ? h('span', { class: 'src' }, (r.human[c.key] === 'wrong' ? 'person: check was wrong' : 'person: confirmed'))
+        : (c.status === 'WARN' || c.status === 'UNKNOWN') ? h('span', {},
+          h('button', { class: 'link', onclick: () => { r.human = { ...(r.human ?? {}), [c.key]: 'wrong' }; renderReview(); } }, 'Check is wrong'), ' ',
+          h('button', { class: 'link', onclick: () => { r.human = { ...(r.human ?? {}), [c.key]: 'right' }; renderReview(); } }, 'Right')) : null,
       h('span', { class: 'src' }, `${c.title} · ${{ RULE: 'Rule · on phone', NANO: 'Nano · on phone', CLOUD: 'Cloud', NONE: 'Not checked' }[c.source] ?? c.source}${c.ms ? ` · ${(c.ms / 1000).toFixed(1)} s` : ''}`),
       c.detail ? h('div', { class: 'det' }, c.detail) : null))),
     note,
@@ -251,10 +258,11 @@ function selectNext() {
 
 $('#export-csv').addEventListener('click', () => {
   const q = (s) => `"${String(s ?? '').replaceAll('"', '""')}"`;
-  const head = 'shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,status,warnings,note,caption,photographer,origin,original_file,camera';
+  const head = 'shot,file,site,context,shot_type,find_type,bearing_deg,direction,taken_at,status,warnings,human_review,void_reason,note,caption,photographer,origin,original_file,camera';
   const rows = [...pack.records].sort((a, b) => a.shot - b.shot).map((r) => [q(label(r).replace('#', '')), q(r.file), q(r.site), q(r.context), q(SHOT[r.shotType]),
     q(pack.guide?.types?.find((t) => t.id === r.type)?.label ?? r.type), r.bearing >= 0 ? r.bearing : '', compass8(r.bearing),
-    new Date(r.createdAt).toISOString(), state(r), q(issues(r).map((c) => c.text).join('; ')), q(r._note), q(r.caption), q(r.photographer),
+    new Date(r.createdAt).toISOString(), state(r), q(r.checks.filter((c) => c.status === 'WARN' || c.status === 'UNKNOWN').map((c) => c.text).join('; ')),
+    q(Object.entries(r.human ?? {}).map(([k, v]) => `${r.checks.find((c) => c.key === k)?.text ?? k}: ${v}`).join('; ')), q(r.voidReason), q(r._note), q(r.caption), q(r.photographer),
     r.origin ?? 'phone', q(r.originalName), q(r.camera)].join(','));
   h('a', { href: URL.createObjectURL(new Blob([[head, ...rows].join('\n')], { type: 'text/csv' })), download: 'photo-register-reviewed.csv' }).click();
 });
