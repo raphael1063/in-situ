@@ -74,6 +74,13 @@ object BoardReader {
                 val k = 1200f / maxOf(crop.width, crop.height)
                 if (k > 1f) crop = Bitmap.createScaledBitmap(crop, (crop.width * k).toInt(), (crop.height * k).toInt(), true)
                 all += ocr(crop, r.left, r.top, if (k > 1f) k else 1f)
+                // Boards photographed sideways: the same crop, contrast-stretched, read at 90° and 270°.
+                // Measured on 463 archive photos (accuracy/README): matching boards 39 → 43, wrong boards caught 6 → 9.
+                val st = stretch(crop)
+                for (deg in floatArrayOf(90f, 270f)) {
+                    val rot = Bitmap.createBitmap(st, 0, 0, st.width, st.height, android.graphics.Matrix().apply { postRotate(deg) }, true)
+                    all += ocr(rot).map { Line(it.text, null) }
+                }
             }
         }
         val lines = all.filter { it.text.isNotBlank() && !scaleLabel.matches(it.text.trim().uppercase()) }
@@ -85,6 +92,15 @@ object BoardReader {
         val v = verdict(lines.map { it.text }, expectedContext)
         val at = v.second?.let { t -> lines.firstOrNull { it.text == t } }
         return Result(v.first, v.second.orEmpty(), texts, at?.let(::box), ms, crops)
+    }
+
+    /** Gray, 2%-clipped contrast stretch (helps faded handwriting). */
+    private fun stretch(src: Bitmap): Bitmap {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }
+        val g = IntArray(w * h) { val c = px[it]; (299 * ((c shr 16) and 255) + 587 * ((c shr 8) and 255) + 114 * (c and 255)) / 1000 }
+        val sorted = g.sortedArray(); val lo = sorted[g.size / 50]; val hi = maxOf(sorted[g.size - 1 - g.size / 50], lo + 1)
+        return Bitmap.createBitmap(IntArray(w * h) { val v = ((g[it] - lo) * 255 / (hi - lo)).coerceIn(0, 255); (0xFF shl 24) or (v shl 16) or (v shl 8) or v }, w, h, Bitmap.Config.ARGB_8888)
     }
 
     private val DIG = mapOf('O' to '0', 'Q' to '0', 'D' to '0', 'I' to '1', 'L' to '1', '|' to '1', 'S' to '5', 'B' to '8', 'Z' to '2', 'G' to '6', 'T' to '7')

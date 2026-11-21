@@ -235,6 +235,12 @@ class ProbeActivity : Activity() {
                             val k = 1200f / maxOf(crop.width, crop.height)
                             if (k > 1f) crop = android.graphics.Bitmap.createScaledBitmap(crop, (crop.width * k).toInt(), (crop.height * k).toInt(), true)
                             lines += ocr(crop)
+                            // Post-processing variants of the same crop, each recorded separately.
+                            for ((pn, pb) in ppVariants(crop)) {
+                                val arr = row.optJSONObject("pp")?.optJSONArray(pn) ?: JSONArray()
+                                ocr(pb).forEach { arr.put(it) }
+                                row.put("pp", (row.optJSONObject("pp") ?: JSONObject()).put(pn, arr))
+                            }
                         }
                     }
                     lines
@@ -248,6 +254,21 @@ class ProbeActivity : Activity() {
             if (i % 10 == 0) log("ocr ${i + 1}/${files.size}")
         }
         out.put("rows", rows)
+    }
+
+    private fun ppVariants(src: android.graphics.Bitmap): List<Pair<String, android.graphics.Bitmap>> {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }
+        val g = IntArray(w * h) { val c = px[it]; (299 * ((c shr 16) and 255) + 587 * ((c shr 8) and 255) + 114 * (c and 255)) / 1000 }
+        val sorted = g.sortedArray(); val lo = sorted[g.size / 50]; val hi = maxOf(sorted[g.size - 1 - g.size / 50], lo + 1)
+        fun mk(f: (Int) -> Int) = android.graphics.Bitmap.createBitmap(IntArray(w * h) { val v = f(g[it]).coerceIn(0, 255); (0xFF shl 24) or (v shl 16) or (v shl 8) or v }, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val contrast = mk { (it - lo) * 255 / (hi - lo) }
+        val invert = mk { 255 - (it - lo) * 255 / (hi - lo) }
+        val mean = g.average()
+        val binar = mk { if (it > mean) 255 else 0 }
+        fun rot(b: android.graphics.Bitmap, d: Float) = android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(d) }, true)
+        val big = android.graphics.Bitmap.createScaledBitmap(contrast, w * 2, h * 2, true)
+        return listOf("contrast" to contrast, "invert" to invert, "binary" to binar, "rot90" to rot(contrast, 90f), "rot270" to rot(contrast, 270f), "up2x" to big)
     }
 
     /** Cloud sanity check: ONLY_IN_CLOUD text call, and one image call if --es image is given. */
