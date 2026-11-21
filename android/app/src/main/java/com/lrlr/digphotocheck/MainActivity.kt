@@ -50,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,6 +134,17 @@ private fun App(app: DigApp) {
         )
     }
 
+    // Landscape camera: hide the system bars so the 4:3 preview gets the full height (swipe from an edge shows them).
+    val hostActivity = LocalContext.current as android.app.Activity
+    val landscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    DisposableEffect(tab, landscapeNow, openId, beforeMovingOn) {
+        val c = androidx.core.view.WindowCompat.getInsetsController(hostActivity.window, hostActivity.window.decorView)
+        val bars = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        if (tab == Tab.CAPTURE && landscapeNow && openId == null && !beforeMovingOn) {
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; c.hide(bars)
+        } else c.show(bars)
+        onDispose { }
+    }
     val open = openId?.let { id -> records.firstOrNull { it.id == id } }
     if (open != null) {
         BackHandler { openId = null }
@@ -150,7 +162,8 @@ private fun App(app: DigApp) {
                     onKeep = { app.photos.decide(open.id, Decision.KEPT); openId = null },
                     onRecheck = { app.photos.recheck(open.id) },
                     onVoid = { reason, del -> app.photos.voidShot(open.id, reason, del) },
-                    onUnvoid = { app.photos.unvoid(open.id) })
+                    onUnvoid = { app.photos.unvoid(open.id) },
+                    onClose = { openId = null })
             }
         }
         return

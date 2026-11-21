@@ -74,7 +74,7 @@ fun nextAction(r: PhotoRecord): String? {
 fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, onEditLine: (LineEdit) -> Unit,
                  onRetake: () -> Unit, onKeep: () -> Unit, onRecheck: () -> Unit,
                  onVoid: (reason: String, deleteImage: Boolean) -> Unit = { _, _ -> }, onUnvoid: () -> Unit = {},
-                 onAnswer: (key: String, verdict: String?) -> Unit = { _, _ -> }) {
+                 onAnswer: (key: String, verdict: String?) -> Unit = { _, _ -> }, onClose: () -> Unit = {}) {
     val bmp = rememberPhoto(file, 1200)
     var details by rememberSaveable(r.id) { mutableStateOf(false) }
     var edit by rememberSaveable(r.id) { mutableStateOf(false) }
@@ -96,6 +96,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
     if (wide) Box(Modifier.weight(1.1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) { photo(Modifier) }
     Column(Modifier.weight(1f).fillMaxHeight()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClose, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("‹ Back to camera") }
         Text(
             when {
                 r.state == RecordState.CHECKING -> "Saved · checking…"

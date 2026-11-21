@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -181,7 +182,7 @@ fun CaptureScreen(
                 WarningBanner(last, onOpen, Modifier.align(Alignment.BottomCenter))
                 val findShot = ShotTypes.checksFind(shotType)
                 if (findShot) SafeFrameOverlay()
-                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.align(Alignment.TopStart).padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = if (landscape) 72.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (heading.deg >= 0 && !heading.reliable) StatusChip("Compass: move the phone in a figure 8", CheckStatus.UNKNOWN)
                     if (hints.ready) {
                         if (hints.blurry) StatusChip("Check focus", CheckStatus.WARN)
@@ -220,18 +221,22 @@ fun CaptureScreen(
 
     if (landscape) {
         // Landscape: viewfinder on the left, controls in a column on the right (like the phone's own camera).
+        // The register line sits over the top of the preview so the 4:3 frame gets the full height; shot types are a
+        // scrollable strip beside the shutter column, so all six stay reachable on short screens.
         Row(Modifier.fillMaxSize().background(Color.Black)) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                hud()
-                viewfinder(Modifier.weight(1f).fillMaxWidth())
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                viewfinder(Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.55f))) { hud() }
             }
-            Column(Modifier.width(150.dp).fillMaxHeight().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            Column(Modifier.width(112.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+                ShotTypes.all.forEach { modeItem(it) }
+            }
+            Column(Modifier.width(132.dp).fillMaxHeight().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) { ShotTypes.all.forEach { modeItem(it) } }
+                LastThumb(last, lastFile, onOpen, vertical = true)
                 shutter()
-                if (ShotTypes.checksFind(shotType)) FindTypeButton(guide, typeId, onType)
-                LastThumb(last, lastFile, onOpen)
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { if (ShotTypes.checksFind(shotType)) FindTypeButton(guide, typeId, onType) }
             }
         }
     } else Column(Modifier.fillMaxSize().background(Color.Black)) {
@@ -287,8 +292,8 @@ private fun FindTypeButton(guide: SiteGuide, typeId: String, onType: (String) ->
 }
 
 @Composable
-private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Unit) {
-    if (r == null || file == null) return
+private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Unit, vertical: Boolean = false) {
+    if (r == null || file == null) { if (vertical) Spacer(Modifier.size(56.dp)); return }
     val bmp = rememberPhoto(file, 160)
     val warnings = r.checks.count { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }
     val label = when {
@@ -296,14 +301,15 @@ private fun LastThumb(r: PhotoRecord?, file: File?, onOpen: (PhotoRecord) -> Uni
         r.needsReview -> if (warnings == 1) "1 warning" else "$warnings warnings"
         else -> "Looks good"
     }
-    Row(Modifier.clickable(role = Role.Button) { onOpen(r) }.semantics(mergeDescendants = true) { contentDescription = "Last photo, $label. Open results." },
-        verticalAlignment = Alignment.CenterVertically) {
+    val thumb: @Composable () -> Unit = {
         Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))) {
             bmp?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
         }
-        Spacer(Modifier.size(8.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (r.needsReview) Field.Orange else Color.White)
     }
+    val text: @Composable () -> Unit = { Text(label, style = MaterialTheme.typography.labelMedium, color = if (r.needsReview) Field.Orange else Color.White, maxLines = 1) }
+    val mod = Modifier.clickable(role = Role.Button) { onOpen(r) }.semantics(mergeDescendants = true) { contentDescription = "Last photo, $label. Open results." }
+    if (vertical) Column(mod, horizontalAlignment = Alignment.CenterHorizontally) { thumb(); Spacer(Modifier.size(4.dp)); text() }
+    else Row(mod, verticalAlignment = Alignment.CenterVertically) { thumb(); Spacer(Modifier.size(8.dp)); text() }
 }
 
 /**
