@@ -81,10 +81,13 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
         val small = Gray.decodeUpright(file, 800)
         val g = Gray.fromBitmap(small)
         val q = Quality.features(g.px, g.w, g.h)
-        onResult(CheckResult("focus", "Focus", if (q.blurry) CheckStatus.WARN else CheckStatus.OK,
-            if (q.blurry) "Check focus" else "Focus OK", "Laplacian variance %.0f (guide threshold %.0f)".format(q.lapVar, Quality.BLUR_LAPVAR), CheckSource.RULE))
-        onResult(CheckResult("light", "Light", if (q.dark) CheckStatus.WARN else CheckStatus.OK,
-            if (q.dark) "Photo looks dark" else "Light OK", "Mean brightness %.0f".format(q.mean), CheckSource.RULE))
+        val qc = Quality.centre(g.px, g.w, g.h)
+        val blurry = q.lapVar < Quality.SAVED_BLUR_LAPVAR && qc.lapVar < Quality.SAVED_BLUR_LAPVAR
+        val dark = q.mean < Quality.SAVED_DARK_MEAN
+        onResult(CheckResult("focus", "Focus", if (blurry) CheckStatus.WARN else CheckStatus.OK,
+            if (blurry) "Check focus" else "Focus OK", "Laplacian variance %.0f, centre %.0f (threshold %.0f)".format(q.lapVar, qc.lapVar, Quality.SAVED_BLUR_LAPVAR), CheckSource.RULE))
+        onResult(CheckResult("light", "Light", if (dark) CheckStatus.WARN else CheckStatus.OK,
+            if (dark) "Photo looks dark" else "Light OK", "Mean brightness %.0f (threshold %.0f)".format(q.mean, Quality.SAVED_DARK_MEAN), CheckSource.RULE))
 
         // ID board (ML Kit, bundled model, offline). A mismatch is always reported; "not read" only when the project requires a board.
         if (rule.board != Need.OFF && context.isNotBlank()) runCatching {

@@ -71,3 +71,29 @@ class ArchiveScaleHitsProbe {
         File(System.getenv("ARCHIVE_PROBE")).writeText(out.toString())
     }
 }
+
+/** Diagnostic: focus/light features (800 px, as post-capture) for every archive photo. */
+class ArchiveQualityProbe {
+    @Test fun probe() {
+        val dir = File(System.getProperty("user.home"), "LRLRProject/research/hackathons/firebase/archive-photos/images")
+        assumeTrue(System.getenv("QUALITY_PROBE") != null && dir.isDirectory)
+        val out = StringBuilder()
+        for (f in dir.listFiles()!!.filter { it.name.endsWith(".jpg") }.sortedBy { it.name }) {
+            val img = ImageIO.read(f) ?: continue
+            val s = 800.0 / maxOf(img.width, img.height)
+            val w = (img.width * s).toInt(); val h = (img.height * s).toInt()
+            val sc = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            sc.createGraphics().apply { setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); drawImage(img, 0, 0, w, h, null); dispose() }
+            val g = FloatArray(w * h) { k -> val c = sc.getRGB(k % w, k / w); (0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)) }
+            val q = Quality.features(g, w, h)
+            val sorted = g.sortedArray()
+            fun pct(p: Double) = sorted[((sorted.size - 1) * p).toInt()]
+            val darkFrac = g.count { it < 50f } / g.size.toDouble()
+            // centre half (where the subject usually is)
+            val cw = w / 2; val ch = h / 2; val cg = FloatArray(cw * ch) { k -> g[(k / cw + h / 4) * w + (k % cw + w / 4)] }
+            val cq = Quality.features(cg, cw, ch)
+            out.append("{\"file\":\"${f.name}\",\"lap\":${q.lapVar},\"mean\":${q.mean},\"clipHi\":${q.clipHi},\"p10\":${pct(0.1)},\"p50\":${pct(0.5)},\"p90\":${pct(0.9)},\"darkFrac\":$darkFrac,\"cLap\":${cq.lapVar},\"cMean\":${cq.mean}}\n")
+        }
+        File(System.getenv("QUALITY_PROBE")).writeText(out.toString())
+    }
+}

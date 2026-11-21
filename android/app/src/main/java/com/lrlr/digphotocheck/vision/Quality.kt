@@ -17,6 +17,20 @@ object Quality {
     const val DARK_MEAN = 45.0
     const val DARK_CLIP_HI = 0.02
 
+    /**
+     * Saved-photo thresholds, fitted on 463 archive photos (accuracy/README). The live-preview ones above stay as they
+     * were. Dark: 1 → 22 of 37 dark or backlit photos, 0 → 1 false alarm of 426 (most dark examples are one site's
+     * storeroom series, so this is a first fit). Blur: whole photo and its centre both soft, 9 → 17 of 26, 2 → 3 of 437.
+     */
+    const val SAVED_DARK_MEAN = 70.0
+    const val SAVED_BLUR_LAPVAR = 80.0
+
+    /** Features of the centre half of the image, where the subject usually is. */
+    fun centre(g: FloatArray, w: Int, h: Int): Features {
+        val cw = w / 2; val ch = h / 2
+        return features(FloatArray(cw * ch) { k -> g[(k / cw + h / 4) * w + (k % cw + w / 4)] }, cw, ch)
+    }
+
     data class Features(val lapVar: Double, val mean: Double, val clipHi: Double) {
         val blurry get() = lapVar < BLUR_LAPVAR
         val dark get() = mean < DARK_MEAN && clipHi < DARK_CLIP_HI
