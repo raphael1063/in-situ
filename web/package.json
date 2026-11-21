@@ -10,8 +10,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "dependencies": {
-    "firebase": "^13.4.0",
-    "jszip": "^3.10.2"
+    "@zip.js/zip.js": "2.24.0",
+    "firebase": "^13.4.0"
   },
   "devDependencies": {
     "vite": "^8.3.8"

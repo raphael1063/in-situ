@@ -156,20 +156,53 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
      * Everything a desk review needs, in one zip for sharing: register.csv, records.json (all check results and boxes),
      * guide.json (the guide the checks used) and photos/ (the original JPEGs).
      */
-    fun exportBundle(site: String, guideJson: String, labelOf: (String) -> String): File {
-        val csv = exportCsv(site, labelOf)
-        val rows = _records.value.filter { it.site == site }
-        val day = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-        val f = File(File(ctx.cacheDir, "exports").apply { mkdirs() }, "in-situ-${site.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_')}-$day.zip")
-        java.util.zip.ZipOutputStream(f.outputStream().buffered()).use { z ->
-            fun put(name: String, bytes: ByteArray) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(bytes); z.closeEntry() }
-            put("register.csv", csv.readBytes())
-            put("records.json", JSONArray(rows.map { it.toJson() }).toString(1).toByteArray())
-            put("guide.json", guideJson.toByteArray())
-            rows.forEach { r -> file(r).takeIf { it.isFile }?.let { put("photos/${r.fileName}", it.readBytes()) } }
-        }
-        return f
+    /** Export progress, kept outside the screen so a rotation or tab change does not cancel a long export. */
+    sealed interface ExportState {
+        data class Running(val done: Int, val total: Int) : ExportState
+        data class Ready(val file: File) : ExportState
+        data class Failed(val message: String) : ExportState
     }
+    val export = kotlinx.coroutines.flow.MutableStateFlow<ExportState?>(null)
+
+    fun startExport(site: String, guideJson: String, labelOf: (String) -> String) {
+        if (export.value is ExportState.Running) return
+        export.value = ExportState.Running(0, 0)
+        scope.launch {
+            export.value = runCatching { ExportState.Ready(exportBundle(site, guideJson, labelOf) { d, t -> export.value = ExportState.Running(d, t) }) }
+                .getOrElse { ExportState.Failed(it.message ?: it.javaClass.simpleName) }
+        }
+    }
+
+    /**
+     * Writes the export zip off the main thread (a season can be thousands of photos and gigabytes). Earlier exports
+     * are removed from the cache first, photos are stored without recompression, and the file only appears under its
+     * final name once complete.
+     */
+    suspend fun exportBundle(site: String, guideJson: String, labelOf: (String) -> String, onProgress: (Int, Int) -> Unit = { _, _ -> }): File =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+            dir.listFiles()?.filter { it.name.endsWith(".zip") || it.name.endsWith(".part") }?.forEach { it.delete() }
+            val csv = exportCsv(site, labelOf)
+            val rows = _records.value.filter { it.site == site }
+            val day = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+            val f = File(dir, "in-situ-${site.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_')}-$day.zip")
+            val part = File(dir, f.name + ".part")
+            java.util.zip.ZipOutputStream(part.outputStream().buffered(1 shl 16)).use { z ->
+                fun put(name: String, bytes: ByteArray) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(bytes); z.closeEntry() }
+                put("register.csv", csv.readBytes())
+                put("records.json", JSONArray(rows.map { it.toJson() }).toString(1).toByteArray())
+                put("guide.json", guideJson.toByteArray())
+                z.setLevel(java.util.zip.Deflater.NO_COMPRESSION) // JPEGs are already compressed
+                rows.forEachIndexed { i, r ->
+                    file(r).takeIf { it.isFile }?.let { src ->
+                        z.putNextEntry(java.util.zip.ZipEntry("photos/${r.fileName}")); src.inputStream().use { it.copyTo(z) }; z.closeEntry()
+                    }
+                    if (i % 20 == 0 || i == rows.size - 1) onProgress(i + 1, rows.size)
+                }
+            }
+            check(part.renameTo(f)) { "could not finish the export file" }
+            f
+        }
 
     /** Photo register as CSV (one row per photo, register order), written to cache for sharing. */
     fun exportCsv(site: String, labelOf: (String) -> String): File {

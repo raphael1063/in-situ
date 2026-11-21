@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import { ZipReader, BlobReader, TextWriter, BlobWriter } from '@zip.js/zip.js';
 import sample from '../../android/app/src/main/assets/sample_guide.json';
 import { CLOUD_MODEL, chromeModelStatus, guideContext, recheck, writeGuide } from './ai.js';
 
@@ -152,15 +152,23 @@ const issues = (r) => r.checks.filter((c) => (c.status === 'WARN' || c.status ==
 const state = (r) => r.decision === 'VOID' ? 'void' : r._reviewed ? 'reviewed' : r.decision === 'RETAKE' ? 'retaken' : r.decision === 'KEPT' ? 'reviewed'
   : issues(r).length ? 'review' : 'ok';
 
+// The export is read in place (zip.js reads only the central directory and the entries asked for), so a
+// multi-gigabyte export from a long season opens without loading every photo into memory.
 async function openZip(file) {
-  const zip = await JSZip.loadAsync(file);
-  const read = (n) => zip.file(n)?.async('string');
-  const records = JSON.parse(await read('records.json'));
-  const g = JSON.parse((await read('guide.json')) ?? 'null');
-  const photos = new Map();
-  await Promise.all(Object.values(zip.files).filter((f) => f.name.startsWith('photos/') && !f.dir)
-    .map(async (f) => photos.set(f.name.slice(7), await f.async('blob'))));
-  pack = { records: records.sort((a, b) => (b.shot - a.shot) || (b.createdAt - a.createdAt)), guide: g, photos, name: file.name };
+  const msg = $('#drop-msg'); msg.textContent = 'Opening…';
+  try {
+    const entries = new Map((await new ZipReader(new BlobReader(file)).getEntries()).map((e) => [e.filename, e]));
+    const read = async (n) => entries.has(n) ? entries.get(n).getData(new TextWriter()) : null;
+    const records = JSON.parse(await read('records.json'));
+    const g = JSON.parse((await read('guide.json')) ?? 'null');
+    const photos = new Map([...entries].filter(([n, e]) => n.startsWith('photos/') && !e.directory).map(([n, e]) => [n.slice(7), e]));
+    if (!Array.isArray(records)) throw new Error('records.json is missing');
+    pack = { records: records.sort((a, b) => (b.shot - a.shot) || (b.createdAt - a.createdAt)), guide: g, photos, name: file.name };
+  } catch (err) {
+    msg.textContent = `This file is not an In Situ export (${err.message}). Choose the in-situ-….zip made by Register → Export.`;
+    return;
+  }
+  msg.textContent = '';
   $('#drop').hidden = true; $('#review-body').hidden = false;
   renderReview();
 }
@@ -175,8 +183,18 @@ $('#filter').addEventListener('click', (e) => {
   $('#filter').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === e.target)); renderReview();
 });
 
+// Photos are extracted only when their thumbnail scrolls into view (or the detail opens), and object URLs are cached.
 const thumbUrl = new Map();
-const urlOf = (name) => { if (!thumbUrl.has(name) && pack.photos.has(name)) thumbUrl.set(name, URL.createObjectURL(pack.photos.get(name))); return thumbUrl.get(name); };
+const photoBlob = async (name) => pack.photos.has(name) ? pack.photos.get(name).getData(new BlobWriter('image/jpeg')) : null;
+async function photoUrl(name) {
+  if (!thumbUrl.has(name)) thumbUrl.set(name, photoBlob(name).then((b) => (b ? URL.createObjectURL(b) : '')));
+  return thumbUrl.get(name);
+}
+const lazy = new IntersectionObserver((seen) => seen.forEach((en) => {
+  if (!en.isIntersecting) return; lazy.unobserve(en.target);
+  photoUrl(en.target.dataset.name).then((u) => { if (u) en.target.src = u; });
+}), { rootMargin: '300px' });
+const lazyImg = (name, alt) => { const i = h('img', { alt, 'data-name': name }); lazy.observe(i); return i; };
 
 function renderReview() {
   const all = pack.records;
@@ -191,7 +209,7 @@ function renderReview() {
     for (const r of rows) {
       const is = issues(r);
       list.append(h('button', { class: 'item' + (selected === r ? ' sel' : ''), onclick: () => { selected = r; renderReview(); } },
-        h('img', { src: urlOf(r.file), alt: '' }),
+        lazyImg(r.file, ''),
         h('div', {},
           h('div', { class: 'l1' }, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? 'Photo') + (r.bearing >= 0 ? ` · ${compass8(r.bearing)} ${String(r.bearing).padStart(3, '0')}°${r.bearingTrue ? 'T' : 'M'}${r.bearingReliable === false && !r.bearingEdited ? '?' : ''}` : '')),
           h('div', { class: 'l2' }, { review: 'Needs review', reviewed: 'Reviewed', retaken: 'Retaken', ok: 'Looks good', void: 'Void' + (r.voidReason ? ': ' + r.voidReason : '') }[state(r)] +
@@ -206,7 +224,7 @@ function renderDetail() {
   const d = $('#detail'); d.replaceChildren();
   const r = selected; if (!r) { d.append(h('p', { class: 'muted' }, 'Select a photo.')); return; }
   const type = pack.guide?.types?.find((t) => t.id === r.type);
-  const fig = h('div', { class: 'photo' }, pack.photos.has(r.file) ? h('img', { src: urlOf(r.file), alt: `Shot ${r.shot}` })
+  const fig = h('div', { class: 'photo' }, pack.photos.has(r.file) ? lazyImg(r.file, `Shot ${r.shot}`)
     : h('p', { class: 'muted', style: 'color:#ccc;padding:24px' }, r.imageDeleted ? 'Image deleted on the phone after the shot was voided; the register line is kept.' : 'Image not in this export.'));
   const box = (b, cls) => h('div', { class: 'box ' + cls, style: `top:${b[0] / 10}%;left:${b[1] / 10}%;height:${(b[2] - b[0]) / 10}%;width:${(b[3] - b[1]) / 10}%` });
   if (r.shotType === 'find') { (r.findBoxes ?? []).forEach((b) => fig.append(box(b, 'find'))); fig.append(h('div', { class: 'safe' })); }
@@ -238,7 +256,7 @@ function renderDetail() {
       h('button', { class: 'ghost', onclick: async (e) => {
         e.target.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Checking…'));
         try {
-          const blob = pack.photos.get(r.file);
+          const blob = await photoBlob(r.file);
           const res = await recheck(blob, type ? guideContext(type) : '', canCloud);
           const j = res.json;
           out.replaceChildren(h('p', {}, h('strong', {}, res.source === 'on_device' ? 'Gemini Nano in Chrome (this computer)' : 'Cloud (' + CLOUD_MODEL + ')'),

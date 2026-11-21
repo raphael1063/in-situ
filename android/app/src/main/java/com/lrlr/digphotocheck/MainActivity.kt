@@ -103,6 +103,21 @@ private fun App(app: DigApp) {
     var retakeOf by rememberSaveable { mutableStateOf("") }
     var beforeMovingOn by rememberSaveable { mutableStateOf(false) }
     var importMsg by remember { mutableStateOf<String?>(null) }
+    val exportState by app.photos.export.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(exportState) {
+        when (val e = exportState) {
+            is PhotoRepository.ExportState.Running -> importMsg = if (e.total == 0) "Preparing export…" else "Preparing export: ${e.done} of ${e.total} photos…"
+            is PhotoRepository.ExportState.Failed -> { importMsg = "Export failed: ${e.message}. Free some storage and try again."; app.photos.export.value = null }
+            is PhotoRepository.ExportState.Ready -> {
+                importMsg = null; app.photos.export.value = null
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", e.file)
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
+                    .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "Photo register — ${guide.site}")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Export photos and register"))
+            }
+            null -> {}
+        }
+    }
     val importCamera = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             val n = app.photos.importCameraPhotos(uris, PhotoRepository.CaptureMeta(typeId, guide.site, cloud == true, context,
@@ -249,13 +264,7 @@ private fun App(app: DigApp) {
                 Tab.TODAY -> RegisterScreen(guide.site, siteRecords, app.photos.duplicateShots(guide.site, records), { app.photos.file(it) },
                     { guide.type(it).label }, { openId = it.id }, linkOf = { linkOf(it) }, onBeforeMovingOn = { beforeMovingOn = true },
                     onImport = { importCamera.launch(arrayOf("image/jpeg")) }, importMsg = importMsg,
-                    onExport = {
-                        val f = app.photos.exportBundle(guide.site, guide.toJson().toString(1)) { guide.type(it).label }
-                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/zip")
-                            .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "Photo register — ${guide.site}")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Export photos and register"))
-                    })
+                    onExport = { app.photos.startExport(guide.site, guide.toJson().toString(1)) { guide.type(it).label } })
                 Tab.GUIDE -> GuideScreen(guide, cloud == true, { app.consent.set(guide.site, it) },
                     onUseGenerated = { id, text, s -> app.guides.updateType(id, text, s, "Edited: cloud-generated text for one type (${Ai.CLOUD_MODEL})") },
                     onReset = { app.guides.resetToSample() },
