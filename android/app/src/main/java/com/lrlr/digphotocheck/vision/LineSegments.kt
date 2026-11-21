@@ -14,6 +14,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/*
+ * Port of OpenCV modules/imgproc/src/lsd.cpp (Apache License 2.0, Copyright (C) 2000-2022 Intel Corporation, OpenCV
+ * Foundation and contributors). LSD algorithm: R. Grompone von Gioi et al., "LSD: a Line Segment Detector", IPOL 2012.
+ * See NOTICE.
+ */
+
 /**
  * Line segment detector without OpenCV: a port of OpenCV's `createLineSegmentDetector(LSD_REFINE_STD)` with its default
  * parameters (scale 0.8, sigma_scale 0.6, quant 2, ang_th 22.5°, density_th 0.7, 1024 bins), which is what

@@ -1,0 +1,7 @@
+In Situ
+Copyright 2026 raphael1063
+
+This product includes a Kotlin port of the line segment detector in OpenCV (modules/imgproc/src/lsd.cpp),
+Copyright (C) 2000-2022, Intel Corporation, OpenCV Foundation and contributors, licensed under the Apache License 2.0.
+The LSD algorithm is by Rafael Grompone von Gioi, Jérémie Jakubowicz, Jean-Michel Morel and Gregory Randall,
+"LSD: a Line Segment Detector", Image Processing On Line, 2 (2012), pp. 35-55.
