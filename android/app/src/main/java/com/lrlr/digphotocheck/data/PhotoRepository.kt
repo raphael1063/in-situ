@@ -103,7 +103,7 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
             runCatching {
                 val name = cr.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "camera.jpg"
                 val exif = cr.openInputStream(u)!!.use { androidx.exifinterface.media.ExifInterface(it) }
-                val taken = exif.dateTimeOriginal ?: exif.dateTime ?: System.currentTimeMillis()
+                val taken = exifTime(exif) ?: System.currentTimeMillis()
                 val cam = listOfNotNull(exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MAKE), exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_MODEL))
                     .joinToString(" ").trim()
                 val w = exif.getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_PIXEL_X_DIMENSION, 0).takeIf { it > 0 }
@@ -255,4 +255,14 @@ class PhotoRepository(private val ctx: Context, private val guides: GuideStore) 
     private fun load(): List<PhotoRecord> = runCatching {
         val a = JSONArray(index.readText()); (0 until a.length()).map { PhotoRecord.fromJson(a.getJSONObject(it)) }
     }.getOrElse { emptyList() }
+}
+
+/** Camera time from EXIF ("yyyy:MM:dd HH:mm:ss", with OffsetTimeOriginal when the camera wrote one), else null. */
+internal fun exifTime(exif: androidx.exifinterface.media.ExifInterface): Long? {
+    val raw = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL) ?: exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_DATETIME) ?: return null
+    val off = exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL) ?: exif.getAttribute(androidx.exifinterface.media.ExifInterface.TAG_OFFSET_TIME)
+    return runCatching {
+        if (off != null) java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ssXXX", java.util.Locale.US).parse(raw.trim() + off.trim())!!.time
+        else java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).parse(raw.trim())!!.time
+    }.getOrNull()
 }

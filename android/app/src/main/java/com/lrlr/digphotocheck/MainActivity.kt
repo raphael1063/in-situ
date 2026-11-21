@@ -135,7 +135,7 @@ private fun App(app: DigApp) {
     }
 
     // Landscape camera: hide the system bars so the 4:3 preview gets the full height (swipe from an edge shows them).
-    val hostActivity = LocalContext.current as android.app.Activity
+    val hostActivity = androidx.activity.compose.LocalActivity.current ?: return
     val landscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     DisposableEffect(tab, landscapeNow, openId, beforeMovingOn) {
         val c = androidx.core.view.WindowCompat.getInsetsController(hostActivity.window, hostActivity.window.decorView)
