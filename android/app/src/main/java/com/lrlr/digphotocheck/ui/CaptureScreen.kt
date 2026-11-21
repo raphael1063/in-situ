@@ -264,9 +264,9 @@ private fun RegisterLineDialog(context: String, shot: Int, shotUsed: (Int) -> Bo
         title = { Text("Photo register") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(c, { c = it }, label = { Text("Context / trench") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(n, { n = it.filter(Char::isDigit).take(5) }, label = { Text("Next shot number") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(c, { c = it }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Context / trench") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(n, { n = it.filter(Char::isDigit).take(5) }, keyboardActions = doneActions(), label = { Text("Next shot number") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done), modifier = Modifier.fillMaxWidth(),
                     supportingText = { if (num != null && shotUsed(num)) Text("Shot $num is already in the register for this site.") })
             }
         },

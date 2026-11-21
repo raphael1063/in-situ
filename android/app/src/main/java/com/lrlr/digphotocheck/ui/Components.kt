@@ -93,3 +93,13 @@ fun rememberPhoto(file: File, longSide: Int): Bitmap? {
 
 @Composable
 fun CenteredBox(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+
+/** Text fields in dialogs: "Done" closes the keyboard, so a landscape keyboard never hides the dialog's buttons. */
+val DoneOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done)
+
+@androidx.compose.runtime.Composable
+fun doneActions(): androidx.compose.foundation.text.KeyboardActions {
+    val fm = androidx.compose.ui.platform.LocalFocusManager.current
+    val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    return androidx.compose.foundation.text.KeyboardActions(onDone = { kb?.hide(); fm.clearFocus() })
+}

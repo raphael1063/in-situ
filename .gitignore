@@ -25,3 +25,4 @@ probe-results/
 web/node_modules/
 web/dist/
 web/.env.local
+web/public/_e2e/

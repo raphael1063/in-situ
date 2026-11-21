@@ -214,7 +214,7 @@ function renderDetail() {
   const note = h('textarea', { rows: 2, placeholder: 'Note for the register', oninput: (e) => (r._note = e.target.value) }); note.value = r._note ?? '';
   const out = h('div', { class: 'recheck' });
   const canCloud = !!r.cloudAllowed;
-  d.append(
+  d.append(...[
     h('h2', {}, (r.shot ? `${label(r)} · ` : '') + (SHOT[r.shotType] ?? '')),
     h('p', { class: 'muted' }, `Context ${r.context || '—'} · ${type?.label ?? r.type} · ${new Date(r.createdAt).toLocaleString()} · ${r.file}`),
     r.origin === 'camera' ? h('p', { class: 'muted' }, `Camera photo · original ${r.originalName}${r.camera ? ' · ' + r.camera : ''}${r.imageSize ? ' · ' + r.imageSize : ''} · phone checks ran on smaller copies`) : null,
@@ -224,7 +224,9 @@ function renderDetail() {
     r.decision === 'VOID' ? h('p', { class: 'warn' }, 'Void' + (r.voidReason ? `: ${r.voidReason}` : '') + ' · number kept in the register') : null,
     h('div', { class: 'checks' }, [...r.checks].map((c) => h('div', { class: 'check' },
       h('span', { class: 'chip ' + ((r.human ?? {})[c.key] ? 'OK' : c.status) }, c.text),
-      (r.human ?? {})[c.key] ? h('span', { class: 'src' }, (r.human[c.key] === 'wrong' ? 'person: check was wrong' : 'person: confirmed'))
+      (r.human ?? {})[c.key] ? h('span', { class: 'src' }, { wrong: 'person: check was wrong', right: 'person: confirmed' }[r.human[c.key]] ?? 'person: checked by eye')
+        : c.source === 'NONE' && (c.status === 'WARN' || c.status === 'UNKNOWN') ? h('span', {},
+          h('button', { class: 'link', onclick: () => { r.human = { ...(r.human ?? {}), [c.key]: 'checked by eye' }; renderReview(); } }, 'Checked by eye'))
         : (c.status === 'WARN' || c.status === 'UNKNOWN') ? h('span', {},
           h('button', { class: 'link', onclick: () => { r.human = { ...(r.human ?? {}), [c.key]: 'wrong' }; renderReview(); } }, 'Check is wrong'), ' ',
           h('button', { class: 'link', onclick: () => { r.human = { ...(r.human ?? {}), [c.key]: 'right' }; renderReview(); } }, 'Right')) : null,
@@ -249,7 +251,7 @@ function renderDetail() {
         }
         e.target.disabled = false;
       } }, canCloud ? 'Recheck on this computer' : 'Recheck on this computer (on-device only)')),
-    out);
+    out].filter(Boolean)); // append() would print a skipped (null) block as the text 'null'
 }
 function selectNext() {
   const shown = pack.records.filter((x) => filter === 'all' || state(x) === 'review');

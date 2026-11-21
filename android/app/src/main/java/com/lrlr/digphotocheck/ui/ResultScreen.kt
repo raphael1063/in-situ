@@ -3,6 +3,7 @@ package com.lrlr.digphotocheck.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,13 +131,18 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
         // Each warning can be answered: the person's verdict is stored next to the machine result, never instead of it.
         checks.filter { it.status == CheckStatus.WARN || it.status == CheckStatus.UNKNOWN }.forEach { c ->
             val h = r.human[c.key]
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusChip(c.text, if (h == null) c.status else CheckStatus.OK)
                 if (h == null) {
-                    TextButton({ onAnswer(c.key, "wrong") }) { Text("Check is wrong") }
-                    TextButton({ onAnswer(c.key, "right") }) { Text("Right") }
+                    if (c.source == com.lrlr.digphotocheck.data.CheckSource.NONE) {
+                        // Not checked on the phone: the only useful answer is that a person looked at it.
+                        TextButton({ onAnswer(c.key, "checked by eye") }) { Text("Checked by eye") }
+                    } else {
+                        TextButton({ onAnswer(c.key, "wrong") }) { Text("Check is wrong") }
+                        TextButton({ onAnswer(c.key, "right") }) { Text("Right") }
+                    }
                 } else {
-                    Text(if (h == "wrong") "You: check was wrong" else "You: confirmed", style = MaterialTheme.typography.labelMedium)
+                    Text(when (h) { "wrong" -> "You: check was wrong"; "right" -> "You: confirmed"; else -> "You: checked by eye" }, style = MaterialTheme.typography.labelMedium)
                     TextButton({ onAnswer(c.key, null) }) { Text("Undo") }
                 }
             }
@@ -159,7 +165,7 @@ fun ResultScreen(r: PhotoRecord, file: File, typeLabel: String, link: String?, o
                 style = MaterialTheme.typography.bodySmall)
             if (r.state == RecordState.DONE && r.hasIssues) TextButton(onRecheck) { Text("Run checks again") }
         }
-        Text("Checks are guidance only. The photo is already saved and is never deleted here.", style = MaterialTheme.typography.bodySmall,
+        Text("The photo is already saved. Checks are guidance only; you decide.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (r.decision != Decision.NONE) Text(when (r.decision) {
             Decision.KEPT -> "Marked reviewed"
@@ -189,9 +195,9 @@ private fun VoidDialog(r: PhotoRecord, onDone: (String, Boolean) -> Unit, onCanc
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("The shot number and its register line stay, marked void, so the numbering has no unexplained gap.",
                     style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.OutlinedTextField(reason, { reason = it }, label = { Text("Reason (optional), e.g. finger over lens") }, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(del, { del = it })
+                androidx.compose.material3.OutlinedTextField(reason, { reason = it }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Reason (optional), e.g. finger over lens") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth().toggleable(del, role = androidx.compose.ui.semantics.Role.Checkbox) { del = it }, verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Checkbox(del, null)
                     Text("Also delete the image file from this phone", style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -218,14 +224,14 @@ private fun LineEditDialog(r: PhotoRecord, contextSuggestion: String?, onDone: (
         title = { Text("Register line ${r.shotLabel}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.OutlinedTextField(ctx, { ctx = it }, label = { Text("Context") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                androidx.compose.material3.OutlinedTextField(ctx, { ctx = it }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Context") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text(if (contextSuggestion != null) "Taken from the board; edit if the recognizer misread it. Checks run again." else "Changing it runs the checks again.") })
-                androidx.compose.material3.OutlinedTextField(shotNo, { shotNo = it.filter(Char::isDigit).take(5) }, label = { Text("Shot number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(shotNo, { shotNo = it.filter(Char::isDigit).take(5) }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Shot number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ShotTypes.all.forEach { t -> androidx.compose.material3.FilterChip(type == t.id, { type = t.id }, { Text(t.short) }) }
                 }
-                androidx.compose.material3.OutlinedTextField(caption, { caption = it }, label = { Text("Caption / description") }, modifier = Modifier.fillMaxWidth())
-                androidx.compose.material3.OutlinedTextField(who, { who = it }, label = { Text("Photographer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(caption, { caption = it }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Caption / description") }, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(who, { who = it }, keyboardOptions = DoneOptions, keyboardActions = doneActions(), label = { Text("Photographer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 androidx.compose.material3.OutlinedTextField(deg, { deg = it.filter(Char::isDigit).take(3) }, singleLine = true,
                     label = { Text("Direction (degrees from north)") }, modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text(if (deg.isNotEmpty() && b == null) "0 to 359" else if (r.bearingEdited) "Entered by hand" else "From the phone sensor (magnetic north). Correct it if needed.") })
