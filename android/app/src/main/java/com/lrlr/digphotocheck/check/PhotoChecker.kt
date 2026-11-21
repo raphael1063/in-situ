@@ -22,7 +22,8 @@ object Prompts {
         "If no scale is clearly visible, say false. Do not assume something is present because it is typical for this site."
     const val CHECK = "Check this archaeology photo before it is saved. Answer with only a JSON object: {\"find_present\": true or false " +
         "(is any archaeological find, artifact or human bone visible?), \"main_find\": short string naming the main find, or \"none\", " +
-        "\"scale_visible\": true or false (is any measuring scale, ruler, scale bar or ranging rod visible?), \"object_cut_off\": true or false " +
+        "\"scale_visible\": true or false (is any measuring scale visible: a ruler, ranging rod, scale bar, tape, or a small " +
+        "arrow-shaped plate painted in black-and-white blocks?), \"object_cut_off\": true or false " +
         "(is any find cut off by the image edge?)}."
     const val BOXES = "Detect every archaeological find (artifact or human bone) in this photo. Answer only with JSON: " +
         "[{\"box_2d\": [y_min, x_min, y_max, x_max], \"label\": string}] with coordinates normalized to 0-1000, or [] if there is none."
