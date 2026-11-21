@@ -140,7 +140,10 @@ class ProbeActivity : Activity() {
             .put("mode", mode.toString()).put("modelOption", opt.toString())
         val models = HashMap<Pair<String, Int>, GenerativeModel>()
         val rows = JSONArray()
+        fun tempC10() = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         files.forEachIndexed { i, file ->
+            // Long runs overheat the phone (charging stops near 50 C): pause above 45 C until under 40 C.
+            if (tempC10() > 450) { log("cooling ${tempC10()}"); while (tempC10() > 400) delay(60_000) }
             val bmp = BitmapFactory.decodeFile(File(dir, file).absolutePath)
             for (c in 0 until calls.length()) {
                 val call = calls.getJSONObject(c)
@@ -148,7 +151,10 @@ class ProbeActivity : Activity() {
                 val maxTok = call.optInt("max_tokens", 256)
                 val m = models.getOrPut(sys to maxTok) { Ai.model(mode, opt, sys, maxTok, cm) }
                 if (i == 0 && c == 0) out.put("modelName", runCatching { m.onDeviceExtension?.getModelName() }.getOrNull())
-                val r = patient(m, content { image(bmp); text(call.getString("prompt")) })
+                // Optional reference image (one-shot): "ref" = file in the same dir, "refText" = what it shows.
+                val ref = call.optString("ref", "").takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeFile(File(dir, it).absolutePath) }
+                val r = patient(m, if (ref == null) content { image(bmp); text(call.getString("prompt")) }
+                    else content { text(call.optString("refText", "Example:")); image(ref); text(call.optString("photoText", "Photo to check:")); image(bmp); text(call.getString("prompt")) })
                     .put("file", file).put("call", call.getString("id"))
                 rows.put(r)
                 delay(1_000)

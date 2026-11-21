@@ -117,7 +117,9 @@ class PhotoChecker(siteCloudAllowed: Boolean, private val rules: ProjectRules = 
         if (!needNano) return Final(sc?.box, emptyList())
 
         // 2. Nano questions on a 1024 px copy
-        val img = Gray.decodeUpright(file, 1024)
+        // Dim photos are lifted (contrast stretch + gamma) before Nano sees them; on 46 dim archive photos this found
+        // 3 more scales and 1 more north arrow with no new false alarm (accuracy/README).
+        val img = Gray.decodeUpright(file, 1024).let { if (q.mean < 90) Gray.lift(it, q.mean) else it }
         if (keptOnPhone) android.util.Log.i("DigCheck", "human remains: checks kept on the phone (project setting)")
         if (rule.north != Need.OFF) onResult(CheckResult("north", "North arrow", CheckStatus.RUNNING, "Checking north arrow…", source = CheckSource.NANO))
         if (wantFind) {

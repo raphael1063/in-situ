@@ -57,6 +57,31 @@ object Quality {
 
 /** Gray-image helpers shared by the live analyzer and the saved-photo checks. */
 object Gray {
+    /** Contrast stretch (1% clip per channel) then a gamma lift by how dim the photo is; a copy for the model only. */
+    fun lift(src: android.graphics.Bitmap, mean: Double): android.graphics.Bitmap {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h).also { src.getPixels(it, 0, w, 0, 0, w, h) }
+        val lo = IntArray(3); val hi = IntArray(3)
+        for (ch in 0 until 3) {
+            val hist = IntArray(256); val sh = 16 - ch * 8
+            for (c in px) hist[(c shr sh) and 255]++
+            val cut = px.size / 100
+            var a = 0; var s = 0; while (a < 255 && s + hist[a] <= cut) { s += hist[a]; a++ }
+            var b = 255; s = 0; while (b > 0 && s + hist[b] <= cut) { s += hist[b]; b-- }
+            lo[ch] = a; hi[ch] = maxOf(b, a + 1)
+        }
+        val g = 1.0 / (mean / 110.0).coerceIn(0.4, 1.0)
+        val lut = Array(3) { ch -> IntArray(256) { v ->
+            val x = ((v - lo[ch]).toDouble() / (hi[ch] - lo[ch])).coerceIn(0.0, 1.0)
+            (255 * Math.pow(x, 1 / g)).toInt().coerceIn(0, 255)
+        } }
+        for (i in px.indices) {
+            val c = px[i]
+            px[i] = (c and 0xFF000000.toInt()) or (lut[0][(c shr 16) and 255] shl 16) or (lut[1][(c shr 8) and 255] shl 8) or lut[2][c and 255]
+        }
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
     class Image(val px: FloatArray, val w: Int, val h: Int)
 
     /** Decodes a JPEG upright (EXIF rotation applied) with its long side close to [longSide]. */
