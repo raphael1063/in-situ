@@ -4,7 +4,7 @@
 //    Chrome can't run it) when the site allowed cloud checks, ONLY_ON_DEVICE when it didn't.
 // Prompts are the same text as the Android app (check/PhotoChecker.kt Prompts, check/GuideWriter.kt).
 import { initializeApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { getAI, getGenerativeModel, GoogleAIBackend, InferenceMode } from 'firebase/ai';
 
 export const CLOUD_MODEL = 'gemini-3.5-flash-lite';
@@ -17,10 +17,11 @@ const app = initializeApp({
   appId: env.VITE_FB_APP_ID,
   messagingSenderId: env.VITE_FB_MESSAGING_SENDER_ID,
 });
-// App Check is enforced for AI Logic. Local development uses a registered debug token; hosted builds use reCAPTCHA v3.
+// App Check is enforced for AI Logic. Local development uses a registered debug token; hosted builds use reCAPTCHA
+// Enterprise (score key restricted to the hosting domains).
 if (env.VITE_APPCHECK_DEBUG_TOKEN) self.FIREBASE_APPCHECK_DEBUG_TOKEN = env.VITE_APPCHECK_DEBUG_TOKEN;
 initializeAppCheck(app, {
-  provider: new ReCaptchaV3Provider(env.VITE_RECAPTCHA_SITE_KEY || 'debug-only'),
+  provider: new ReCaptchaEnterpriseProvider(env.VITE_RECAPTCHA_SITE_KEY || 'debug-only'),
   isTokenAutoRefreshEnabled: true,
 });
 const ai = getAI(app, { backend: new GoogleAIBackend() });
