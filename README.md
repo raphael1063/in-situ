@@ -13,6 +13,17 @@ at the desk for review.
 | **Android** (`android/`) | In Situ camera + photo register. Checks run on the device after every shot. |
 | **Web / Chrome** (`web/`) | In Situ Desk: prepare the site guide (cloud), review the phone's export (browser, on-device first). |
 
+## Try it
+
+- **In Situ Desk (hosted):** https://dig-photo-check-lrlr.web.app — desktop Chrome. *Review* tab: drop the sample
+  export from the Releases page (10 archive photos already checked on a phone). *Prepare* tab: add a few photos of
+  one find type and let the cloud write a site guide.
+- **Android test build:** `in-situ-judge.apk` on the Releases page (Android 8+). Gemini Nano checks need a phone with
+  Nano through AICore (tested on Galaxy S26). On other phones choose **Allow cloud** when asked and the same checks run
+  in the cloud; choose **Phone only** to see what an offline phone without Nano does.
+- **Quick test without a field trip:** write "T3 1012" on a sheet of paper as an ID board, put a ruler next to it, set
+  the context on the camera screen to "T3 1013" and take the photo: the ID-board warning appears over the viewfinder.
+
 ## What it does
 
 1. **Before fieldwork (Desk, cloud).** Add a few reference photos per find type. The cloud model
@@ -80,11 +91,6 @@ npm run dev
 ```
 Chrome's built-in Gemini Nano is used when the browser provides it; otherwise the recheck uses the cloud (only for
 sites that allowed it).
-
-### Try it without a field trip
-The repository has no photos. Photograph a printed scale and a handwritten board (e.g. "T3 · 1012") on a table, set the
-context on the camera screen to a different number, and watch the ID-board warning appear. Then export from the
-Register tab and open the zip in the Desk.
 
 ## Repository layout
 ```

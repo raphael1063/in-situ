@@ -23,6 +23,8 @@ class DebugImportActivity : Activity() {
         super.onCreate(savedInstanceState)
         val app = application as DigApp
         val dir = File(getExternalFilesDir(null), intent.getStringExtra("dir") ?: "bulk")
+        // Optional: switch to a guide file first (sample exports): --es guideFile sample-guide.json
+        intent.getStringExtra("guideFile")?.let { g -> app.guides.import(File(dir, g).readText())?.let { Log.e(TAG, "guide: $it") } }
         val site = app.guides.guide.value.site
         when (intent.getStringExtra("cloud")) {
             "on" -> app.consent.set(site, true)
