@@ -22,6 +22,14 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
+        // Test build for hackathon judges: release code (shrunk), App Check debug provider with a pre-registered
+        // debug token so cloud features work on a sideloaded APK. The token comes from a local Gradle property
+        // (inSituJudgeAppCheckToken in ~/.gradle/gradle.properties), never from the repository.
+        create("judge") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            buildConfigField("String", "JUDGE_APPCHECK_TOKEN", "\"" + (project.findProperty("inSituJudgeAppCheckToken") ?: "") + "\"")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
@@ -38,6 +46,7 @@ dependencies {
     implementation("com.google.firebase:firebase-appcheck")
     debugImplementation("com.google.firebase:firebase-appcheck-debug")
     releaseImplementation("com.google.firebase:firebase-appcheck-playintegrity")
+    "judgeImplementation"("com.google.firebase:firebase-appcheck-debug")
     // The on-device SDK is not in the Firebase BoM yet, so its version is pinned directly
     // (firebase.google.com/docs/ai-logic/hybrid/android/get-started).
     implementation("com.google.firebase:firebase-ai-ondevice:16.0.0-beta08")
