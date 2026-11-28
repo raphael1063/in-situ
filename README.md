@@ -15,8 +15,9 @@ at the desk for review.
 
 ## Try it
 
+- **Demo video (2:34):** https://youtu.be/2278PE9ptCY
 - **In Situ Desk (hosted):** https://dig-photo-check-lrlr.web.app — desktop Chrome. *Review* tab: drop the sample
-  export from the Releases page (10 archive photos already checked on a phone). *Prepare* tab: add a few photos of
+  export from the [Releases page](https://github.com/raphael1063/in-situ/releases/tag/v1.0-hackathon) (10 archive photos already checked on a phone). *Prepare* tab: add a few photos of
   one find type and let the cloud write a site guide.
 - **Android test build:** `in-situ-judge.apk` on the Releases page (Android 8+). Gemini Nano checks need a phone with
   Nano through AICore (tested on Galaxy S26). On other phones choose **Allow cloud** when asked and the same checks run
